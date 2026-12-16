@@ -1587,6 +1587,23 @@ impl Shell for WinShell {
         crate::platform::windows::icons::file_icon(path, size)
     }
 
+    fn file_icon_with_overlays(
+        &self,
+        path: &Path,
+        size: u32,
+    ) -> Option<arke_core::thumbs::Thumbnail> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        // The overlay handlers (a lock from a DLP client, say) are apartment-threaded COM objects.
+        // A worker that is multithreaded for other reasons can't call them (#461), and then the
+        // shell leaves the overlay out. So the request runs on a thread of its own, an STA.
+        let path = path.to_path_buf();
+        crate::platform::windows::fileops::run_on_sta(move || {
+            crate::platform::windows::icons::file_icon_with_overlays(&path, size)
+        })
+        .ok()
+        .flatten()
+    }
+
     fn type_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
         debug_assert!(!arke_core::fs::is_ui_thread());
         crate::platform::windows::dragimage::registered_type_icon(ext, px)
