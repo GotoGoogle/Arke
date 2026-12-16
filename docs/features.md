@@ -94,6 +94,9 @@ used. Feedback in [issues](https://github.com/Koimsurai/Arke/issues) is welcome.
 - Videos show a frame, PDFs their first page and EPUB books their cover as their thumbnail.
 - In the icons view a folder shows the pictures it holds on its icon, or frames of its videos (on
   local drives).
+- On Windows, with the option turned on in Settings (off by default), file icons also show the icon
+  overlays that other programs add, such as encryption and sync marks from security or cloud
+  software. It can be slower, and while it is on it replaces thumbnails.
 - Quick Look zooms text, documents and PDF pages (Ctrl+wheel), and Space can go to another preview
   program, such as QuickLook, instead.
 
