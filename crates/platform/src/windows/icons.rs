@@ -14,9 +14,10 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, GetDIBits, GetDeviceCaps,
     GetObjectW, HBITMAP, HGDIOBJ, LOGPIXELSX, ReleaseDC,
 };
-use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+use windows::Win32::Storage::FileSystem::{FILE_FLAGS_AND_ATTRIBUTES, GetDriveTypeW};
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SHDefExtractIconW, SIIGBF,
+    IShellItemImageFactory, SHCreateItemFromParsingName, SHDefExtractIconW, SHFILEINFOW,
+    SHGFI_ADDOVERLAYS, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SMALLICON, SHGetFileInfoW, SIIGBF,
     SIIGBF_ICONONLY, SIIGBF_INCACHEONLY, SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
     WTS_E_EXTRACTIONPENDING,
 };
@@ -82,6 +83,42 @@ pub fn file_icon(path: &Path, size: u32) -> Option<Thumbnail> {
         add_link_arrow(&mut icon, size);
     }
     Some(icon)
+}
+
+/// The icon File Explorer gives `path`, including the registered icon overlay handlers.
+///
+/// This is deliberately separate from [`file_icon`]. Overlay handlers are third-party COM
+/// servers (DLP clients commonly use one), so callers opt in before the shell is allowed to
+/// consult them. Background thread only: a handler may touch the file or start slowly.
+pub fn file_icon_with_overlays(path: &Path, size: u32) -> Option<Thumbnail> {
+    let _com = Com::init().ok()?;
+    let w = wide(path.as_os_str());
+    let mut info = SHFILEINFOW::default();
+    let flags = SHGFI_ICON
+        | SHGFI_ADDOVERLAYS
+        | if size <= 24 {
+            SHGFI_SMALLICON
+        } else {
+            SHGFI_LARGEICON
+        };
+    // SAFETY: COM is initialized on this thread; `w` is NUL-terminated and `info` is a valid
+    // output structure. With ADDOVERLAYS the shell asks the registered handlers, exactly as
+    // File Explorer does, and gives the returned HICON to this caller.
+    let ok = unsafe {
+        SHGetFileInfoW(
+            PCWSTR(w.as_ptr()),
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            Some(&raw mut info),
+            u32::try_from(size_of::<SHFILEINFOW>()).ok()?,
+            flags,
+        )
+    } != 0;
+    if !ok || info.hIcon.is_invalid() {
+        return None;
+    }
+    // SAFETY: SHGetFileInfoW made this icon for the caller; `Owned` destroys it once.
+    let icon = unsafe { Owned::new(info.hIcon) };
+    hicon_thumbnail(*icon)
 }
 
 /// Whether files with this extension are shortcuts (`.lnk`, `.url`), which File Explorer draws
@@ -151,9 +188,14 @@ pub fn resource_icon(path: &Path, index: i32, px: u32) -> Option<Thumbnail> {
     }
     // SAFETY: SHDefExtractIconW made this icon for the caller; destroyed on drop.
     let icon = unsafe { Owned::new(large) };
+    hicon_thumbnail(*icon)
+}
+
+/// Turns an owned shell icon into the pixels Arke's image cache stores.
+fn hicon_thumbnail(icon: HICON) -> Option<Thumbnail> {
     let mut parts = ICONINFO::default();
-    // SAFETY: icon is a valid icon; parts is a valid out struct.
-    unsafe { GetIconInfo(*icon, &raw mut parts) }.ok()?;
+    // SAFETY: icon is valid and parts is a valid out structure.
+    unsafe { GetIconInfo(icon, &raw mut parts) }.ok()?;
     // SAFETY: GetIconInfo made both bitmaps for this caller; deleted on drop, after they are read.
     let color = unsafe { Owned::new(parts.hbmColor) };
     // SAFETY: as above.
