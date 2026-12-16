@@ -2128,6 +2128,42 @@ settings.network_thumbnails_words:
   fr: "réseau, NAS, partage, SMB, lecteur réseau, serveur, miniatures, aperçu, photos, images"
   ko: "네트워크, NAS, 공유, SMB, 네트워크 드라이브, 서버, 미리 보기, 썸네일, 사진, 이미지"
   th: "เครือข่าย, NAS, แชร์, SMB, ไดรฟ์เครือข่าย, เซิร์ฟเวอร์, ภาพขนาดย่อ, ตัวอย่าง, รูปภาพ"
+settings.windows_icon_overlays:
+  en: "Windows icon overlays"
+  zh-TW: "Windows 圖示覆蓋層"
+  zh-CN: "Windows 图标覆盖层"
+  de: Windows-Symbolüberlagerungen
+  es: Superposiciones de iconos de Windows
+  pt-BR: Sobreposições de ícones do Windows
+  ja: Windows のアイコン オーバーレイ
+  ru: Наложения значков Windows
+  fr: Superpositions d’icônes Windows
+  ko: Windows 아이콘 오버레이
+  th: การซ้อนทับไอคอน Windows
+settings.windows_icon_overlays_desc:
+  en: "Shows encryption and sync marks; may be slower and replaces thumbnails"
+  zh-TW: "顯示加密和同步標記；可能較慢並取代縮圖"
+  zh-CN: "显示加密和同步标记；可能较慢并取代缩略图"
+  de: Zeigt Verschlüsselungs- und Synchronisierungsmarkierungen; kann langsamer sein und ersetzt Miniaturen
+  es: Muestra marcas de cifrado y sincronización; puede ser más lento y sustituye las miniaturas
+  pt-BR: Mostra marcas de criptografia e sincronização; pode ser mais lento e substitui miniaturas
+  ja: 暗号化と同期の印を表示します。遅くなり、縮小表示の代わりになります
+  ru: Показывает метки шифрования и синхронизации; может работать медленнее и заменяет эскизы
+  fr: Affiche les marques de chiffrement et de synchronisation ; peut être plus lent et remplace les miniatures
+  ko: 암호화 및 동기화 표시를 보여 줍니다. 더 느려질 수 있으며 미리 보기를 대체합니다
+  th: แสดงเครื่องหมายการเข้ารหัสและการซิงค์ อาจช้าลงและแทนที่ภาพขนาดย่อ
+settings.windows_icon_overlays_words:
+  en: "overlay, icon overlay, encryption, encrypted, lock, EISOO, ESAFENet, DLP, sync, OneDrive"
+  zh-TW: "覆蓋層, 圖示覆蓋層, 加密, 鎖定, 億賽通, DLP, 同步, OneDrive"
+  zh-CN: "覆盖层, 图标覆盖层, 加密, 锁, 亿赛通, DLP, 同步, OneDrive"
+  de: "Overlay, Symbolüberlagerung, Verschlüsselung, Schloss, DLP, Synchronisierung, OneDrive"
+  es: "superposición, cifrado, bloqueo, DLP, sincronización, OneDrive"
+  pt-BR: "sobreposição, criptografia, bloqueio, DLP, sincronização, OneDrive"
+  ja: "オーバーレイ, アイコン, 暗号化, ロック, DLP, 同期, OneDrive"
+  ru: "наложение, значок, шифрование, замок, DLP, синхронизация, OneDrive"
+  fr: "superposition, icône, chiffrement, verrou, DLP, synchronisation, OneDrive"
+  ko: "오버레이, 아이콘, 암호화, 잠금, DLP, 동기화, OneDrive"
+  th: "โอเวอร์เลย์, ไอคอน, การเข้ารหัส, ล็อก, DLP, ซิงค์, OneDrive"
 settings.default_view:
   en: "Default view"
   zh-TW: "預設檢視"
