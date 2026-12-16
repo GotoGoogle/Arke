@@ -1217,6 +1217,8 @@ pub(crate) struct DisplayPrefs {
     pub(crate) show_thumbnails: bool,
     /// Read images and exe icons on network locations too (settings, off by default).
     pub(crate) network_thumbnails: bool,
+    /// Ask Windows to compose each item's icon with registered overlay handlers (settings).
+    pub(crate) windows_icon_overlays: bool,
     /// Names given to mapped drives and network places (settings), shown for their roots.
     pub(crate) place_names: crate::place_names::Names,
     /// Language currently used for input placeholders.
@@ -1244,6 +1246,7 @@ impl DisplayPrefs {
             group_rows: settings.group_rows,
             show_thumbnails: settings.show_thumbnails,
             network_thumbnails: settings.network_thumbnails,
+            windows_icon_overlays: settings.windows_icon_overlays,
             place_names: settings.place_names.clone(),
             language: crate::settings::Language::System,
             show_hidden: settings.show_hidden,
@@ -1616,6 +1619,7 @@ impl Explorer {
         }
         self.display.show_thumbnails = settings.show_thumbnails;
         self.display.network_thumbnails = settings.network_thumbnails;
+        self.display.windows_icon_overlays = settings.windows_icon_overlays;
         self.display.place_names = settings.place_names.clone();
         self.tree_setting(settings.details_tree);
         if settings.language != self.display.language {

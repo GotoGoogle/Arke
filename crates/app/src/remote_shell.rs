@@ -1605,6 +1605,16 @@ impl Shell for RemoteShell {
         }
         self.inner.file_icon(path, size)
     }
+    fn file_icon_with_overlays(
+        &self,
+        path: &Path,
+        size: u32,
+    ) -> Option<arke_core::thumbs::Thumbnail> {
+        if remote(path).is_some() {
+            return None;
+        }
+        self.inner.file_icon_with_overlays(path, size)
+    }
     fn type_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
         self.inner.type_icon(ext, px)
     }

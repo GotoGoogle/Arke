@@ -1429,6 +1429,18 @@ pub(crate) trait Shell: Send + Sync + 'static {
     /// System icon (only requested for `.exe`, `.lnk`, `.ico`). Background thread (COM, may read the file).
     fn file_icon(&self, path: &Path, size: u32) -> Option<arke_core::thumbs::Thumbnail>;
 
+    /// Explorer's complete icon for a path, including registered `IShellIconOverlayIdentifier`
+    /// handlers. This is opt-in because an overlay handler is third-party code and may touch the
+    /// item. Background thread.
+    fn file_icon_with_overlays(
+        &self,
+        path: &Path,
+        size: u32,
+    ) -> Option<arke_core::thumbs::Thumbnail> {
+        let _ = (path, size);
+        None
+    }
+
     /// The icon Windows has for files of type `ext` (lowercase, no dot) from the program
     /// registered for it; `None` when none is registered (the theme icon stays). Reads no file.
     /// `px` is the physical size it will be drawn at (the system's own frame for it is used when

@@ -112,6 +112,10 @@ pub(crate) fn thumb_cache() -> &'static ThumbCache {
 pub(crate) enum MediaKind {
     Thumbnail,
     SystemIcon,
+    /// The shell's complete icon for this exact path, with the overlay handlers registered in
+    /// Windows. Unlike [`SystemIcon`], this is never shared by extension: handlers decide per
+    /// item (for example, an encrypted file versus an ordinary document).
+    SystemOverlayIcon,
     /// A video's thumbnail: a frame, from Windows, made in a separate process (`thumb_host.rs`);
     /// for an audio file its cover art, the same way.
     Video,
@@ -341,6 +345,18 @@ pub(crate) fn start_icon_probe(
 }
 
 impl MediaKey {
+    /// Windows' complete, per-item icon. This skips Arke's thumbnail and type-icon pipelines so
+    /// the shell gets a chance to call registered `IShellIconOverlayIdentifier` handlers.
+    pub(crate) fn with_overlays(dir: &Path, entry: &Entry) -> Self {
+        Self {
+            path: dir.join(&*entry.name),
+            modified: entry.modified,
+            size: entry.size,
+            kind: MediaKind::SystemOverlayIcon,
+            px: 0,
+        }
+    }
+
     /// Whether (and which) media this item needs, with thumbnails at the default size. With
     /// `thumbnails` false (Details view) only system icons.
     pub(crate) fn for_entry(dir: &Path, entry: &Entry, thumbnails: bool) -> Option<Self> {
@@ -586,8 +602,10 @@ impl MediaKey {
     /// it is drawn 1:1 instead of being shrunk by the GPU. Other kinds are returned as they are.
     pub(crate) fn with_icon_px(mut self, px: u32) -> Self {
         // A favorite's folder icon already has its size ([`Self::favorite_icon`]).
-        if self.kind == MediaKind::SystemIcon
-            || (self.kind == MediaKind::FolderIcon && self.px == 0)
+        if matches!(
+            self.kind,
+            MediaKind::SystemIcon | MediaKind::SystemOverlayIcon
+        ) || (self.kind == MediaKind::FolderIcon && self.px == 0)
         {
             self.px = px;
         }
@@ -1369,6 +1387,9 @@ impl MediaStore {
                         let px = icon_request_px(key.px);
                         app_icons.get(ext, key.px, || shell.app_icon(ext, px))
                     }),
+                    MediaKind::SystemOverlayIcon => {
+                        shell.file_icon_with_overlays(&key.path, icon_request_px(key.px))
+                    }
                     _ => match key.type_icon_extension() {
                         Some(ext) => shell.type_icon(ext, key.px),
                         None if is_url_path(&key.path) => url_look(
@@ -1512,7 +1533,10 @@ impl MediaStore {
                 // again).
                 match key.kind {
                     MediaKind::Thumbnail | MediaKind::Preview => self.thumbs.acknowledge(&key),
-                    MediaKind::SystemIcon | MediaKind::FolderIcon | MediaKind::AppBadge => {
+                    MediaKind::SystemIcon
+                    | MediaKind::SystemOverlayIcon
+                    | MediaKind::FolderIcon
+                    | MediaKind::AppBadge => {
                         self.icons.acknowledge(&key);
                     }
                     MediaKind::Video => self.videos.acknowledge(&key),
@@ -1947,7 +1971,10 @@ impl MediaStore {
             }
             match key.kind {
                 MediaKind::Thumbnail | MediaKind::Preview => thumbs.push(key.clone()),
-                MediaKind::SystemIcon | MediaKind::FolderIcon | MediaKind::AppBadge => {
+                MediaKind::SystemIcon
+                | MediaKind::SystemOverlayIcon
+                | MediaKind::FolderIcon
+                | MediaKind::AppBadge => {
                     icons.push(key.clone());
                 }
                 MediaKind::Video => videos.push(key.clone()),

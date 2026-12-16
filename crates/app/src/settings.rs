@@ -1063,6 +1063,9 @@ pub(crate) struct Settings {
     pub(crate) show_thumbnails: bool,
     /// Thumbnails on network locations too. Reads images from the server, off by default.
     pub(crate) network_thumbnails: bool,
+    /// Ask Windows for its complete icons, including third-party icon-overlay handlers. Off by
+    /// default: handlers are plug-ins and can be slow or inspect a file.
+    pub(crate) windows_icon_overlays: bool,
     /// Default sort for new tabs; changes also apply to tabs that have not picked their own sort.
     pub(crate) sort_by: SortBy,
     pub(crate) sort_descending: bool,
@@ -1348,6 +1351,7 @@ impl Default for Settings {
             show_extensions: true,
             show_thumbnails: true,
             network_thumbnails: false,
+            windows_icon_overlays: false,
             sort_by: SortBy::default(),
             sort_descending: false,
             folders: FolderOrder::default(),
