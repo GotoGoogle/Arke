@@ -200,6 +200,7 @@ const WINDOWS_ONLY: &[&str] = &[
     "settings.fast_copy",
     "settings.fast_recycle",
     "settings.win_e",
+    "settings.windows_icon_overlays",
 ];
 
 /// Every row the pages had before they were rearranged is found by its name, on the page it
@@ -246,6 +247,7 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
                 "settings.show_extensions",
                 "settings.show_thumbnails",
                 "settings.network_thumbnails",
+                "settings.windows_icon_overlays",
                 "settings.folder_sizes",
                 "settings.single_click",
                 "settings.checkboxes",
