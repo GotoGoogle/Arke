@@ -81,6 +81,14 @@ on_off_line!(
     network_thumbnails
 );
 on_off_row!(
+    windows_icon_overlays,
+    Icon::Lock,
+    t!("settings.windows_icon_overlays"),
+    Some(t!("settings.windows_icon_overlays_desc")),
+    "windows-icon-overlays",
+    windows_icon_overlays
+);
+on_off_row!(
     folder_sizes,
     Icon::Drive,
     t!("settings.folder_sizes"),
