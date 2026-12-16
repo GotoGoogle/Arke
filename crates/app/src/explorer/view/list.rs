@@ -647,7 +647,12 @@ impl Explorer {
         );
         let key = |ix: usize| {
             entries.get(ix).and_then(|e| {
-                let key = if allowed {
+                let key = if self.display.windows_icon_overlays {
+                    // The shell composes the whole icon, so it can ask each registered overlay
+                    // handler about this exact item. It replaces thumbnails while enabled: a
+                    // thumbnail has no shell icon surface on which an overlay could be correct.
+                    Some(MediaKey::with_overlays(&dir, e))
+                } else if allowed {
                     folder_px
                         .filter(|_| known.as_ref().is_none_or(|here| here.of(e).is_none()))
                         .and_then(|px| MediaKey::folder_pictures(&dir, e, px))
