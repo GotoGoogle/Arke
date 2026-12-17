@@ -1,0 +1,124 @@
+name: SWIO auto build
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Build and publish even if nothing changed"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM_URL: https://github.com/Koimsurai/Arke.git
+  FEATURE_BRANCH: windows-icon-overlays
+  RELEASE_TAG: SWIO_AUTO
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    steps:
+      - name: Check out the feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.FEATURE_BRANCH }}
+          fetch-depth: 0
+
+      - name: Rebase the feature onto the latest upstream main
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "swio-auto"
+          git config user.email "swio-auto@users.noreply.github.com"
+          git remote add upstream "$UPSTREAM_URL"
+          git fetch upstream main
+          if ! git rebase upstream/main; then
+            git rebase --abort
+            echo "::error::Rebase onto upstream failed. The feature needs a manual update."
+            exit 1
+          fi
+          echo "UPSTREAM_SHA=$(git rev-parse --short=7 upstream/main)" >> "$GITHUB_ENV"
+          echo "FEATURE_SHA=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
+
+      - name: Check whether anything changed since the last build
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if [ "$FORCE" = "true" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          BODY=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body 2>/dev/null || true)
+          if echo "$BODY" | grep -qF "upstream:$UPSTREAM_SHA feature:$FEATURE_SHA"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Nothing changed since the last build."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        if: steps.check.outputs.skip == 'false'
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Cache build artifacts
+        if: steps.check.outputs.skip == 'false'
+        uses: Swatinem/rust-cache@v2
+
+      - name: Lint
+        if: steps.check.outputs.skip == 'false'
+        shell: pwsh
+        run: |
+          cargo lint
+          if ($LASTEXITCODE -ne 0) { throw "cargo lint failed" }
+
+      - name: Build the release exe
+        if: steps.check.outputs.skip == 'false'
+        shell: pwsh
+        run: |
+          cargo build --locked --profile release-fast --bin arke
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+
+      - name: Pack arke.exe and publish arke.7z to the SWIO_AUTO release
+        if: steps.check.outputs.skip == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cp target/release-fast/arke.exe arke.exe
+          sha256sum arke.exe > SHA256SUMS.txt
+          SEVENZIP=$(command -v 7z || echo "/c/Program Files/7-Zip/7z.exe")
+          "$SEVENZIP" a -t7z -mx=9 arke.7z arke.exe SHA256SUMS.txt
+          ARCHIVE_SHA=$(sha256sum arke.7z | cut -d' ' -f1)
+          cat > notes.md <<NOTES
+          Automatic build of Koimsurai/Arke with the Windows icon overlay feature on top.
+
+          - Download: arke.7z (extract with 7-Zip). It contains arke.exe and SHA256SUMS.txt.
+          - Archive SHA-256: $ARCHIVE_SHA
+          - Upstream main: $UPSTREAM_SHA
+          - Feature commit (rebased onto upstream): $FEATURE_SHA
+          - Built with: cargo build --profile release-fast --bin arke
+          - Not signed and not an official release. Check the exe against SHA256SUMS.txt.
+          - Source: this repository, commit $FEATURE_SHA. License: AGPL-3.0.
+
+          <!-- upstream:$UPSTREAM_SHA feature:$FEATURE_SHA -->
+          NOTES
+          gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          git tag -f "$RELEASE_TAG"
+          git push -f origin "refs/tags/$RELEASE_TAG"
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --title "SWIO auto build $UPSTREAM_SHA+$FEATURE_SHA" \
+            --notes-file notes.md --prerelease \
+            arke.7z
