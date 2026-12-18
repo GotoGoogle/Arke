@@ -16,13 +16,13 @@ index 00000000..b231ad2c
 +<!-- zh-CN -->
 +设置中可以开启 Windows 图标覆盖层，在文件图标上显示其他程序加上的加密和同步标记；默认关闭，开启后会取代缩略图
 diff --git a/crates/app/locales/settings.yml b/crates/app/locales/settings.yml
-index bd6ce34f..bc076b5b 100644
+index a6accaf2..3aedc4e4 100644
 --- a/crates/app/locales/settings.yml
 +++ b/crates/app/locales/settings.yml
-@@ -2128,6 +2128,42 @@ settings.network_thumbnails_words:
-   fr: "réseau, NAS, partage, SMB, lecteur réseau, serveur, miniatures, aperçu, photos, images"
-   ko: "네트워크, NAS, 공유, SMB, 네트워크 드라이브, 서버, 미리 보기, 썸네일, 사진, 이미지"
-   th: "เครือข่าย, NAS, แชร์, SMB, ไดรฟ์เครือข่าย, เซิร์ฟเวอร์, ภาพขนาดย่อ, ตัวอย่าง, รูปภาพ"
+@@ -3093,6 +3093,42 @@ settings.network_thumbnails_words:
+   it: rete, nas, condivisione, smb, unc, unità di rete, unità mappata, server, foto, immagini, anteprime, nessuna miniatura
+   pl: sieć, nas, udział, smb, unc, zmapowany dysk, dysk sieciowy, serwer, zdjęcia, obrazy, podglądy, bez miniatur
+   uk: мережа, nas, спільна папка, smb, unc, мережевий диск, сервер, фото, зображення, перегляд, немає ескізів
 +settings.windows_icon_overlays:
 +  en: "Windows icon overlays"
 +  zh-TW: "Windows 圖示覆蓋層"
@@ -63,10 +63,10 @@ index bd6ce34f..bc076b5b 100644
    en: "Default view"
    zh-TW: "預設檢視"
 diff --git a/crates/app/src/explorer.rs b/crates/app/src/explorer.rs
-index 1811af52..42b7decc 100644
+index d056f54d..173b373d 100644
 --- a/crates/app/src/explorer.rs
 +++ b/crates/app/src/explorer.rs
-@@ -1217,6 +1217,8 @@ pub(crate) struct DisplayPrefs {
+@@ -1298,6 +1298,8 @@ pub(crate) struct DisplayPrefs {
      pub(crate) show_thumbnails: bool,
      /// Read images and exe icons on network locations too (settings, off by default).
      pub(crate) network_thumbnails: bool,
@@ -75,15 +75,15 @@ index 1811af52..42b7decc 100644
      /// Names given to mapped drives and network places (settings), shown for their roots.
      pub(crate) place_names: crate::place_names::Names,
      /// Language currently used for input placeholders.
-@@ -1244,6 +1246,7 @@ impl DisplayPrefs {
-             group_rows: settings.group_rows,
+@@ -1325,6 +1327,7 @@ impl DisplayPrefs {
+             group: settings.default_grouping(),
              show_thumbnails: settings.show_thumbnails,
              network_thumbnails: settings.network_thumbnails,
 +            windows_icon_overlays: settings.windows_icon_overlays,
              place_names: settings.place_names.clone(),
              language: crate::settings::Language::System,
              show_hidden: settings.show_hidden,
-@@ -1616,6 +1619,7 @@ impl Explorer {
+@@ -1713,6 +1716,7 @@ impl Explorer {
          }
          self.display.show_thumbnails = settings.show_thumbnails;
          self.display.network_thumbnails = settings.network_thumbnails;
@@ -92,28 +92,37 @@ index 1811af52..42b7decc 100644
          self.tree_setting(settings.details_tree);
          if settings.language != self.display.language {
 diff --git a/crates/app/src/explorer/view/list.rs b/crates/app/src/explorer/view/list.rs
-index dff9199d..41e10536 100644
+index 1731c98f..db1102fd 100644
 --- a/crates/app/src/explorer/view/list.rs
 +++ b/crates/app/src/explorer/view/list.rs
-@@ -647,7 +647,12 @@ impl Explorer {
-         );
+@@ -661,14 +661,20 @@ impl Explorer {
+         // the items wanted are looked at, and the files read only where thumbnails are.
+         let wanted_span =
+             range.start.saturating_sub(range.len())..(range.end + range.len()).min(entries.len());
+-        let shortcuts = if allowed {
++        // Overlay icons replace thumbnails, so shortcut targets are not read while they are on.
++        let shortcuts = if allowed && !self.display.windows_icon_overlays {
+             self.shortcut_keys(&dir, entries, wanted_span.map(|ix| (ix, thumb_px)), cx)
+         } else {
+             std::collections::HashMap::new()
+         };
          let key = |ix: usize| {
              entries.get(ix).and_then(|e| {
--                let key = if allowed {
+-                let key = if let Some(leads_to) = shortcuts.get(&ix) {
 +                let key = if self.display.windows_icon_overlays {
 +                    // The shell composes the whole icon, so it can ask each registered overlay
 +                    // handler about this exact item. It replaces thumbnails while enabled: a
 +                    // thumbnail has no shell icon surface on which an overlay could be correct.
 +                    Some(MediaKey::with_overlays(&dir, e))
-+                } else if allowed {
++                } else if let Some(leads_to) = shortcuts.get(&ix) {
+                     leads_to.clone()
+                 } else if allowed {
                      folder_px
-                         .filter(|_| known.as_ref().is_none_or(|here| here.of(e).is_none()))
-                         .and_then(|px| MediaKey::folder_pictures(&dir, e, px))
 diff --git a/crates/app/src/media.rs b/crates/app/src/media.rs
-index 127a7a0e..588fac40 100644
+index 8529cab5..b1a304b1 100644
 --- a/crates/app/src/media.rs
 +++ b/crates/app/src/media.rs
-@@ -112,6 +112,10 @@ pub(crate) fn thumb_cache() -> &'static ThumbCache {
+@@ -115,6 +115,10 @@ pub(crate) fn thumb_cache() -> &'static ThumbCache {
  pub(crate) enum MediaKind {
      Thumbnail,
      SystemIcon,
@@ -124,7 +133,7 @@ index 127a7a0e..588fac40 100644
      /// A video's thumbnail: a frame, from Windows, made in a separate process (`thumb_host.rs`);
      /// for an audio file its cover art, the same way.
      Video,
-@@ -341,6 +345,18 @@ pub(crate) fn start_icon_probe(
+@@ -552,6 +556,18 @@ pub(crate) fn start_icon_probe(
  }
  
  impl MediaKey {
@@ -142,8 +151,8 @@ index 127a7a0e..588fac40 100644
 +
      /// Whether (and which) media this item needs, with thumbnails at the default size. With
      /// `thumbnails` false (Details view) only system icons.
-     pub(crate) fn for_entry(dir: &Path, entry: &Entry, thumbnails: bool) -> Option<Self> {
-@@ -586,8 +602,10 @@ impl MediaKey {
+     #[cfg(test)]
+@@ -802,8 +818,10 @@ impl MediaKey {
      /// it is drawn 1:1 instead of being shrunk by the GPU. Other kinds are returned as they are.
      pub(crate) fn with_icon_px(mut self, px: u32) -> Self {
          // A favorite's folder icon already has its size ([`Self::favorite_icon`]).
@@ -156,7 +165,7 @@ index 127a7a0e..588fac40 100644
          {
              self.px = px;
          }
-@@ -1369,6 +1387,9 @@ impl MediaStore {
+@@ -1610,6 +1628,9 @@ impl MediaStore {
                          let px = icon_request_px(key.px);
                          app_icons.get(ext, key.px, || shell.app_icon(ext, px))
                      }),
@@ -166,7 +175,7 @@ index 127a7a0e..588fac40 100644
                      _ => match key.type_icon_extension() {
                          Some(ext) => shell.type_icon(ext, key.px),
                          None if is_url_path(&key.path) => url_look(
-@@ -1512,7 +1533,10 @@ impl MediaStore {
+@@ -1782,7 +1803,10 @@ impl MediaStore {
                  // again).
                  match key.kind {
                      MediaKind::Thumbnail | MediaKind::Preview => self.thumbs.acknowledge(&key),
@@ -178,7 +187,7 @@ index 127a7a0e..588fac40 100644
                          self.icons.acknowledge(&key);
                      }
                      MediaKind::Video => self.videos.acknowledge(&key),
-@@ -1947,7 +1971,10 @@ impl MediaStore {
+@@ -2410,7 +2434,10 @@ impl MediaStore {
              }
              match key.kind {
                  MediaKind::Thumbnail | MediaKind::Preview => thumbs.push(key.clone()),
@@ -191,10 +200,10 @@ index 127a7a0e..588fac40 100644
                  }
                  MediaKind::Video => videos.push(key.clone()),
 diff --git a/crates/app/src/platform/windows.rs b/crates/app/src/platform/windows.rs
-index 7e5e0585..7a2b1522 100644
+index a7cd7420..f3b48d00 100644
 --- a/crates/app/src/platform/windows.rs
 +++ b/crates/app/src/platform/windows.rs
-@@ -1587,6 +1587,23 @@ impl Shell for WinShell {
+@@ -1768,6 +1768,23 @@ impl Shell for WinShell {
          crate::platform::windows::icons::file_icon(path, size)
      }
  
@@ -219,10 +228,10 @@ index 7e5e0585..7a2b1522 100644
          debug_assert!(!arke_core::fs::is_ui_thread());
          crate::platform::windows::dragimage::registered_type_icon(ext, px)
 diff --git a/crates/app/src/remote_shell.rs b/crates/app/src/remote_shell.rs
-index 6a17f9cb..6c738d98 100644
+index a038a8ac..04321fbd 100644
 --- a/crates/app/src/remote_shell.rs
 +++ b/crates/app/src/remote_shell.rs
-@@ -1605,6 +1605,16 @@ impl Shell for RemoteShell {
+@@ -2063,6 +2063,16 @@ impl Shell for RemoteShell {
          }
          self.inner.file_icon(path, size)
      }
@@ -240,12 +249,12 @@ index 6a17f9cb..6c738d98 100644
          self.inner.type_icon(ext, px)
      }
 diff --git a/crates/app/src/settings.rs b/crates/app/src/settings.rs
-index aa661943..afa11eee 100644
+index 87c95062..d2dc2f57 100644
 --- a/crates/app/src/settings.rs
 +++ b/crates/app/src/settings.rs
-@@ -1063,6 +1063,9 @@ pub(crate) struct Settings {
-     pub(crate) show_thumbnails: bool,
-     /// Thumbnails on network locations too. Reads images from the server, off by default.
+@@ -1136,6 +1136,9 @@ pub(crate) struct Settings {
+     /// default since settings version 4 ([`Settings::migrate_to_4`] switched it on once for older
+     /// files); off before.
      pub(crate) network_thumbnails: bool,
 +    /// Ask Windows for its complete icons, including third-party icon-overlay handlers. Off by
 +    /// default: handlers are plug-ins and can be slow or inspect a file.
@@ -253,19 +262,19 @@ index aa661943..afa11eee 100644
      /// Default sort for new tabs; changes also apply to tabs that have not picked their own sort.
      pub(crate) sort_by: SortBy,
      pub(crate) sort_descending: bool,
-@@ -1348,6 +1351,7 @@ impl Default for Settings {
+@@ -1440,6 +1443,7 @@ impl Default for Settings {
              show_extensions: true,
              show_thumbnails: true,
-             network_thumbnails: false,
+             network_thumbnails: true,
 +            windows_icon_overlays: false,
              sort_by: SortBy::default(),
              sort_descending: false,
              folders: FolderOrder::default(),
 diff --git a/crates/app/src/settings/read.rs b/crates/app/src/settings/read.rs
-index dcf23014..0cf4f844 100644
+index 32fc85ee..1a816ab2 100644
 --- a/crates/app/src/settings/read.rs
 +++ b/crates/app/src/settings/read.rs
-@@ -103,7 +103,7 @@ settings! {
+@@ -104,7 +104,7 @@ settings! {
          insecure_http dav_redirects place_names favorite_names favorite_files hidden_places sidebar_collapsed
          sidebar_peek sidebar_follow
          layout_tip_seen font background_image background_opacity ui_scale sidebar_width
@@ -275,10 +284,10 @@ index dcf23014..0cf4f844 100644
          win_e_opens_arke single_window swipe_nav fast_recycle fast_copy confirm_recycle
          warn_extension_change queue_same_drive verify_copies external_copy double_click_up
 diff --git a/crates/app/src/shell.rs b/crates/app/src/shell.rs
-index 855ac440..7d6de702 100644
+index f83bb00f..31632789 100644
 --- a/crates/app/src/shell.rs
 +++ b/crates/app/src/shell.rs
-@@ -1429,6 +1429,18 @@ pub(crate) trait Shell: Send + Sync + 'static {
+@@ -1531,6 +1531,18 @@ pub(crate) trait Shell: Send + Sync + 'static {
      /// System icon (only requested for `.exe`, `.lnk`, `.ico`). Background thread (COM, may read the file).
      fn file_icon(&self, path: &Path, size: u32) -> Option<arke_core::thumbs::Thumbnail>;
  
@@ -298,7 +307,7 @@ index 855ac440..7d6de702 100644
      /// registered for it; `None` when none is registered (the theme icon stays). Reads no file.
      /// `px` is the physical size it will be drawn at (the system's own frame for it is used when
 diff --git a/crates/app/src/tests/settings_search.rs b/crates/app/src/tests/settings_search.rs
-index 71e288d9..a1d68a00 100644
+index ddb9a3e8..337c0993 100644
 --- a/crates/app/src/tests/settings_search.rs
 +++ b/crates/app/src/tests/settings_search.rs
 @@ -200,6 +200,7 @@ const WINDOWS_ONLY: &[&str] = &[
@@ -318,7 +327,7 @@ index 71e288d9..a1d68a00 100644
                  "settings.single_click",
                  "settings.checkboxes",
 diff --git a/crates/app/src/workspace/report_page.rs b/crates/app/src/workspace/report_page.rs
-index e7c2f4c2..15d002b4 100644
+index eada713c..b13e3a51 100644
 --- a/crates/app/src/workspace/report_page.rs
 +++ b/crates/app/src/workspace/report_page.rs
 @@ -195,7 +195,7 @@ fn settings_summary(s: &Settings) -> String {
@@ -339,10 +348,10 @@ index e7c2f4c2..15d002b4 100644
          s.single_click,
          s.point_to_select,
 diff --git a/crates/app/src/workspace/settings_panel/files.rs b/crates/app/src/workspace/settings_panel/files.rs
-index aa5ad98c..620fb66d 100644
+index e649e45a..79d065c9 100644
 --- a/crates/app/src/workspace/settings_panel/files.rs
 +++ b/crates/app/src/workspace/settings_panel/files.rs
-@@ -80,6 +80,14 @@ on_off_line!(
+@@ -82,6 +82,14 @@ on_off_line!(
      "network-thumbnails",
      network_thumbnails
  );
@@ -358,10 +367,10 @@ index aa5ad98c..620fb66d 100644
      folder_sizes,
      Icon::Drive,
 diff --git a/crates/app/src/workspace/settings_panel/registry.rs b/crates/app/src/workspace/settings_panel/registry.rs
-index 1473042b..5e705548 100644
+index 32fb8693..0922cf06 100644
 --- a/crates/app/src/workspace/settings_panel/registry.rs
 +++ b/crates/app/src/workspace/settings_panel/registry.rs
-@@ -728,6 +728,15 @@ pub(super) static ROWS: &[Row] = &[
+@@ -742,6 +742,15 @@ pub(super) static ROWS: &[Row] = &[
      .sub()
      .words(&["settings.network_thumbnails_words"])
      .holds(on_off!(network_thumbnails)),
@@ -455,11 +464,11 @@ index 1f853462..c92997f6 100644
      let color = unsafe { Owned::new(parts.hbmColor) };
      // SAFETY: as above.
 diff --git a/docs/features.md b/docs/features.md
-index 5c26b00f..53199ecd 100644
+index 66e9dea9..62dc6800 100644
 --- a/docs/features.md
 +++ b/docs/features.md
-@@ -94,6 +94,9 @@ used. Feedback in [issues](https://github.com/Koimsurai/Arke/issues) is welcome.
- - Videos show a frame, PDFs their first page and EPUB books their cover as their thumbnail.
+@@ -124,6 +124,9 @@ used. Feedback in [issues](https://github.com/Koimsurai/Arke/issues) is welcome.
+   server, a removable drive or online-only keeps the shortcut's icon.
  - In the icons view a folder shows the pictures it holds on its icon, or frames of its videos (on
    local drives).
 +- On Windows, with the option turned on in Settings (off by default), file icons also show the icon
