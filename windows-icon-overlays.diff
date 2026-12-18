@@ -1,0 +1,470 @@
+diff --git a/.changeset/windows-icon-overlays.md b/.changeset/windows-icon-overlays.md
+new file mode 100644
+index 00000000..b231ad2c
+--- /dev/null
++++ b/.changeset/windows-icon-overlays.md
+@@ -0,0 +1,11 @@
++---
++default: minor
++---
++
++Settings can show Windows icon overlays, such as encryption and sync marks from other programs, on file icons; off by default, and while on they replace thumbnails
++
++<!-- zh-TW -->
++設定中可以開啟 Windows 圖示覆蓋層，在檔案圖示上顯示其他程式加上的加密和同步標記；預設關閉，開啟後會取代縮圖
++
++<!-- zh-CN -->
++设置中可以开启 Windows 图标覆盖层，在文件图标上显示其他程序加上的加密和同步标记；默认关闭，开启后会取代缩略图
+diff --git a/crates/app/locales/settings.yml b/crates/app/locales/settings.yml
+index bd6ce34f..bc076b5b 100644
+--- a/crates/app/locales/settings.yml
++++ b/crates/app/locales/settings.yml
+@@ -2128,6 +2128,42 @@ settings.network_thumbnails_words:
+   fr: "réseau, NAS, partage, SMB, lecteur réseau, serveur, miniatures, aperçu, photos, images"
+   ko: "네트워크, NAS, 공유, SMB, 네트워크 드라이브, 서버, 미리 보기, 썸네일, 사진, 이미지"
+   th: "เครือข่าย, NAS, แชร์, SMB, ไดรฟ์เครือข่าย, เซิร์ฟเวอร์, ภาพขนาดย่อ, ตัวอย่าง, รูปภาพ"
++settings.windows_icon_overlays:
++  en: "Windows icon overlays"
++  zh-TW: "Windows 圖示覆蓋層"
++  zh-CN: "Windows 图标覆盖层"
++  de: Windows-Symbolüberlagerungen
++  es: Superposiciones de iconos de Windows
++  pt-BR: Sobreposições de ícones do Windows
++  ja: Windows のアイコン オーバーレイ
++  ru: Наложения значков Windows
++  fr: Superpositions d’icônes Windows
++  ko: Windows 아이콘 오버레이
++  th: การซ้อนทับไอคอน Windows
++settings.windows_icon_overlays_desc:
++  en: "Shows encryption and sync marks; may be slower and replaces thumbnails"
++  zh-TW: "顯示加密和同步標記；可能較慢並取代縮圖"
++  zh-CN: "显示加密和同步标记；可能较慢并取代缩略图"
++  de: Zeigt Verschlüsselungs- und Synchronisierungsmarkierungen; kann langsamer sein und ersetzt Miniaturen
++  es: Muestra marcas de cifrado y sincronización; puede ser más lento y sustituye las miniaturas
++  pt-BR: Mostra marcas de criptografia e sincronização; pode ser mais lento e substitui miniaturas
++  ja: 暗号化と同期の印を表示します。遅くなり、縮小表示の代わりになります
++  ru: Показывает метки шифрования и синхронизации; может работать медленнее и заменяет эскизы
++  fr: Affiche les marques de chiffrement et de synchronisation ; peut être plus lent et remplace les miniatures
++  ko: 암호화 및 동기화 표시를 보여 줍니다. 더 느려질 수 있으며 미리 보기를 대체합니다
++  th: แสดงเครื่องหมายการเข้ารหัสและการซิงค์ อาจช้าลงและแทนที่ภาพขนาดย่อ
++settings.windows_icon_overlays_words:
++  en: "overlay, icon overlay, encryption, encrypted, lock, EISOO, ESAFENet, DLP, sync, OneDrive"
++  zh-TW: "覆蓋層, 圖示覆蓋層, 加密, 鎖定, 億賽通, DLP, 同步, OneDrive"
++  zh-CN: "覆盖层, 图标覆盖层, 加密, 锁, 亿赛通, DLP, 同步, OneDrive"
++  de: "Overlay, Symbolüberlagerung, Verschlüsselung, Schloss, DLP, Synchronisierung, OneDrive"
++  es: "superposición, cifrado, bloqueo, DLP, sincronización, OneDrive"
++  pt-BR: "sobreposição, criptografia, bloqueio, DLP, sincronização, OneDrive"
++  ja: "オーバーレイ, アイコン, 暗号化, ロック, DLP, 同期, OneDrive"
++  ru: "наложение, значок, шифрование, замок, DLP, синхронизация, OneDrive"
++  fr: "superposition, icône, chiffrement, verrou, DLP, synchronisation, OneDrive"
++  ko: "오버레이, 아이콘, 암호화, 잠금, DLP, 동기화, OneDrive"
++  th: "โอเวอร์เลย์, ไอคอน, การเข้ารหัส, ล็อก, DLP, ซิงค์, OneDrive"
+ settings.default_view:
+   en: "Default view"
+   zh-TW: "預設檢視"
+diff --git a/crates/app/src/explorer.rs b/crates/app/src/explorer.rs
+index 1811af52..42b7decc 100644
+--- a/crates/app/src/explorer.rs
++++ b/crates/app/src/explorer.rs
+@@ -1217,6 +1217,8 @@ pub(crate) struct DisplayPrefs {
+     pub(crate) show_thumbnails: bool,
+     /// Read images and exe icons on network locations too (settings, off by default).
+     pub(crate) network_thumbnails: bool,
++    /// Ask Windows to compose each item's icon with registered overlay handlers (settings).
++    pub(crate) windows_icon_overlays: bool,
+     /// Names given to mapped drives and network places (settings), shown for their roots.
+     pub(crate) place_names: crate::place_names::Names,
+     /// Language currently used for input placeholders.
+@@ -1244,6 +1246,7 @@ impl DisplayPrefs {
+             group_rows: settings.group_rows,
+             show_thumbnails: settings.show_thumbnails,
+             network_thumbnails: settings.network_thumbnails,
++            windows_icon_overlays: settings.windows_icon_overlays,
+             place_names: settings.place_names.clone(),
+             language: crate::settings::Language::System,
+             show_hidden: settings.show_hidden,
+@@ -1616,6 +1619,7 @@ impl Explorer {
+         }
+         self.display.show_thumbnails = settings.show_thumbnails;
+         self.display.network_thumbnails = settings.network_thumbnails;
++        self.display.windows_icon_overlays = settings.windows_icon_overlays;
+         self.display.place_names = settings.place_names.clone();
+         self.tree_setting(settings.details_tree);
+         if settings.language != self.display.language {
+diff --git a/crates/app/src/explorer/view/list.rs b/crates/app/src/explorer/view/list.rs
+index dff9199d..41e10536 100644
+--- a/crates/app/src/explorer/view/list.rs
++++ b/crates/app/src/explorer/view/list.rs
+@@ -647,7 +647,12 @@ impl Explorer {
+         );
+         let key = |ix: usize| {
+             entries.get(ix).and_then(|e| {
+-                let key = if allowed {
++                let key = if self.display.windows_icon_overlays {
++                    // The shell composes the whole icon, so it can ask each registered overlay
++                    // handler about this exact item. It replaces thumbnails while enabled: a
++                    // thumbnail has no shell icon surface on which an overlay could be correct.
++                    Some(MediaKey::with_overlays(&dir, e))
++                } else if allowed {
+                     folder_px
+                         .filter(|_| known.as_ref().is_none_or(|here| here.of(e).is_none()))
+                         .and_then(|px| MediaKey::folder_pictures(&dir, e, px))
+diff --git a/crates/app/src/media.rs b/crates/app/src/media.rs
+index 127a7a0e..588fac40 100644
+--- a/crates/app/src/media.rs
++++ b/crates/app/src/media.rs
+@@ -112,6 +112,10 @@ pub(crate) fn thumb_cache() -> &'static ThumbCache {
+ pub(crate) enum MediaKind {
+     Thumbnail,
+     SystemIcon,
++    /// The shell's complete icon for this exact path, with the overlay handlers registered in
++    /// Windows. Unlike [`SystemIcon`], this is never shared by extension: handlers decide per
++    /// item (for example, an encrypted file versus an ordinary document).
++    SystemOverlayIcon,
+     /// A video's thumbnail: a frame, from Windows, made in a separate process (`thumb_host.rs`);
+     /// for an audio file its cover art, the same way.
+     Video,
+@@ -341,6 +345,18 @@ pub(crate) fn start_icon_probe(
+ }
+ 
+ impl MediaKey {
++    /// Windows' complete, per-item icon. This skips Arke's thumbnail and type-icon pipelines so
++    /// the shell gets a chance to call registered `IShellIconOverlayIdentifier` handlers.
++    pub(crate) fn with_overlays(dir: &Path, entry: &Entry) -> Self {
++        Self {
++            path: dir.join(&*entry.name),
++            modified: entry.modified,
++            size: entry.size,
++            kind: MediaKind::SystemOverlayIcon,
++            px: 0,
++        }
++    }
++
+     /// Whether (and which) media this item needs, with thumbnails at the default size. With
+     /// `thumbnails` false (Details view) only system icons.
+     pub(crate) fn for_entry(dir: &Path, entry: &Entry, thumbnails: bool) -> Option<Self> {
+@@ -586,8 +602,10 @@ impl MediaKey {
+     /// it is drawn 1:1 instead of being shrunk by the GPU. Other kinds are returned as they are.
+     pub(crate) fn with_icon_px(mut self, px: u32) -> Self {
+         // A favorite's folder icon already has its size ([`Self::favorite_icon`]).
+-        if self.kind == MediaKind::SystemIcon
+-            || (self.kind == MediaKind::FolderIcon && self.px == 0)
++        if matches!(
++            self.kind,
++            MediaKind::SystemIcon | MediaKind::SystemOverlayIcon
++        ) || (self.kind == MediaKind::FolderIcon && self.px == 0)
+         {
+             self.px = px;
+         }
+@@ -1369,6 +1387,9 @@ impl MediaStore {
+                         let px = icon_request_px(key.px);
+                         app_icons.get(ext, key.px, || shell.app_icon(ext, px))
+                     }),
++                    MediaKind::SystemOverlayIcon => {
++                        shell.file_icon_with_overlays(&key.path, icon_request_px(key.px))
++                    }
+                     _ => match key.type_icon_extension() {
+                         Some(ext) => shell.type_icon(ext, key.px),
+                         None if is_url_path(&key.path) => url_look(
+@@ -1512,7 +1533,10 @@ impl MediaStore {
+                 // again).
+                 match key.kind {
+                     MediaKind::Thumbnail | MediaKind::Preview => self.thumbs.acknowledge(&key),
+-                    MediaKind::SystemIcon | MediaKind::FolderIcon | MediaKind::AppBadge => {
++                    MediaKind::SystemIcon
++                    | MediaKind::SystemOverlayIcon
++                    | MediaKind::FolderIcon
++                    | MediaKind::AppBadge => {
+                         self.icons.acknowledge(&key);
+                     }
+                     MediaKind::Video => self.videos.acknowledge(&key),
+@@ -1947,7 +1971,10 @@ impl MediaStore {
+             }
+             match key.kind {
+                 MediaKind::Thumbnail | MediaKind::Preview => thumbs.push(key.clone()),
+-                MediaKind::SystemIcon | MediaKind::FolderIcon | MediaKind::AppBadge => {
++                MediaKind::SystemIcon
++                | MediaKind::SystemOverlayIcon
++                | MediaKind::FolderIcon
++                | MediaKind::AppBadge => {
+                     icons.push(key.clone());
+                 }
+                 MediaKind::Video => videos.push(key.clone()),
+diff --git a/crates/app/src/platform/windows.rs b/crates/app/src/platform/windows.rs
+index 7e5e0585..7a2b1522 100644
+--- a/crates/app/src/platform/windows.rs
++++ b/crates/app/src/platform/windows.rs
+@@ -1587,6 +1587,23 @@ impl Shell for WinShell {
+         crate::platform::windows::icons::file_icon(path, size)
+     }
+ 
++    fn file_icon_with_overlays(
++        &self,
++        path: &Path,
++        size: u32,
++    ) -> Option<arke_core::thumbs::Thumbnail> {
++        debug_assert!(!arke_core::fs::is_ui_thread());
++        // The overlay handlers (a lock from a DLP client, say) are apartment-threaded COM objects.
++        // A worker that is multithreaded for other reasons can't call them (#461), and then the
++        // shell leaves the overlay out. So the request runs on a thread of its own, an STA.
++        let path = path.to_path_buf();
++        crate::platform::windows::fileops::run_on_sta(move || {
++            crate::platform::windows::icons::file_icon_with_overlays(&path, size)
++        })
++        .ok()
++        .flatten()
++    }
++
+     fn type_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
+         debug_assert!(!arke_core::fs::is_ui_thread());
+         crate::platform::windows::dragimage::registered_type_icon(ext, px)
+diff --git a/crates/app/src/remote_shell.rs b/crates/app/src/remote_shell.rs
+index 6a17f9cb..6c738d98 100644
+--- a/crates/app/src/remote_shell.rs
++++ b/crates/app/src/remote_shell.rs
+@@ -1605,6 +1605,16 @@ impl Shell for RemoteShell {
+         }
+         self.inner.file_icon(path, size)
+     }
++    fn file_icon_with_overlays(
++        &self,
++        path: &Path,
++        size: u32,
++    ) -> Option<arke_core::thumbs::Thumbnail> {
++        if remote(path).is_some() {
++            return None;
++        }
++        self.inner.file_icon_with_overlays(path, size)
++    }
+     fn type_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
+         self.inner.type_icon(ext, px)
+     }
+diff --git a/crates/app/src/settings.rs b/crates/app/src/settings.rs
+index aa661943..afa11eee 100644
+--- a/crates/app/src/settings.rs
++++ b/crates/app/src/settings.rs
+@@ -1063,6 +1063,9 @@ pub(crate) struct Settings {
+     pub(crate) show_thumbnails: bool,
+     /// Thumbnails on network locations too. Reads images from the server, off by default.
+     pub(crate) network_thumbnails: bool,
++    /// Ask Windows for its complete icons, including third-party icon-overlay handlers. Off by
++    /// default: handlers are plug-ins and can be slow or inspect a file.
++    pub(crate) windows_icon_overlays: bool,
+     /// Default sort for new tabs; changes also apply to tabs that have not picked their own sort.
+     pub(crate) sort_by: SortBy,
+     pub(crate) sort_descending: bool,
+@@ -1348,6 +1351,7 @@ impl Default for Settings {
+             show_extensions: true,
+             show_thumbnails: true,
+             network_thumbnails: false,
++            windows_icon_overlays: false,
+             sort_by: SortBy::default(),
+             sort_descending: false,
+             folders: FolderOrder::default(),
+diff --git a/crates/app/src/settings/read.rs b/crates/app/src/settings/read.rs
+index dcf23014..0cf4f844 100644
+--- a/crates/app/src/settings/read.rs
++++ b/crates/app/src/settings/read.rs
+@@ -103,7 +103,7 @@ settings! {
+         insecure_http dav_redirects place_names favorite_names favorite_files hidden_places sidebar_collapsed
+         sidebar_peek sidebar_follow
+         layout_tip_seen font background_image background_opacity ui_scale sidebar_width
+-        sidebar_split show_hidden show_extensions show_thumbnails network_thumbnails
++        sidebar_split show_hidden show_extensions show_thumbnails network_thumbnails windows_icon_overlays
+         sort_descending default_icon_size remember_folder_views keep_running open_folders_in_arke
+         win_e_opens_arke single_window swipe_nav fast_recycle fast_copy confirm_recycle
+         warn_extension_change queue_same_drive verify_copies external_copy double_click_up
+diff --git a/crates/app/src/shell.rs b/crates/app/src/shell.rs
+index 855ac440..7d6de702 100644
+--- a/crates/app/src/shell.rs
++++ b/crates/app/src/shell.rs
+@@ -1429,6 +1429,18 @@ pub(crate) trait Shell: Send + Sync + 'static {
+     /// System icon (only requested for `.exe`, `.lnk`, `.ico`). Background thread (COM, may read the file).
+     fn file_icon(&self, path: &Path, size: u32) -> Option<arke_core::thumbs::Thumbnail>;
+ 
++    /// Explorer's complete icon for a path, including registered `IShellIconOverlayIdentifier`
++    /// handlers. This is opt-in because an overlay handler is third-party code and may touch the
++    /// item. Background thread.
++    fn file_icon_with_overlays(
++        &self,
++        path: &Path,
++        size: u32,
++    ) -> Option<arke_core::thumbs::Thumbnail> {
++        let _ = (path, size);
++        None
++    }
++
+     /// The icon Windows has for files of type `ext` (lowercase, no dot) from the program
+     /// registered for it; `None` when none is registered (the theme icon stays). Reads no file.
+     /// `px` is the physical size it will be drawn at (the system's own frame for it is used when
+diff --git a/crates/app/src/tests/settings_search.rs b/crates/app/src/tests/settings_search.rs
+index 71e288d9..a1d68a00 100644
+--- a/crates/app/src/tests/settings_search.rs
++++ b/crates/app/src/tests/settings_search.rs
+@@ -200,6 +200,7 @@ const WINDOWS_ONLY: &[&str] = &[
+     "settings.fast_copy",
+     "settings.fast_recycle",
+     "settings.win_e",
++    "settings.windows_icon_overlays",
+ ];
+ 
+ /// Every row the pages had before they were rearranged is found by its name, on the page it
+@@ -246,6 +247,7 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
+                 "settings.show_extensions",
+                 "settings.show_thumbnails",
+                 "settings.network_thumbnails",
++                "settings.windows_icon_overlays",
+                 "settings.folder_sizes",
+                 "settings.single_click",
+                 "settings.checkboxes",
+diff --git a/crates/app/src/workspace/report_page.rs b/crates/app/src/workspace/report_page.rs
+index e7c2f4c2..15d002b4 100644
+--- a/crates/app/src/workspace/report_page.rs
++++ b/crates/app/src/workspace/report_page.rs
+@@ -195,7 +195,7 @@ fn settings_summary(s: &Settings) -> String {
+     format!(
+         "- theme {:?}, material {:?}, density {:?}, tabs {:?}\n\
+          - view {:?}, sort {:?}{}, folders {:?}, groups {}, per-folder views {}\n\
+-         - hidden {}, protected {}, extensions {}, thumbnails {} (network {}), folder sizes {}\n\
++         - hidden {}, protected {}, extensions {}, thumbnails {} (network {}), Windows icon overlays {}, folder sizes {}\n\
+          - single click {} (point to select {}), check boxes {}, status chip {}, preview {}, \
+          search this PC {}\n\
+          - keep running {}, start {:?}\n",
+@@ -218,6 +218,7 @@ fn settings_summary(s: &Settings) -> String {
+         s.show_extensions,
+         s.show_thumbnails,
+         s.network_thumbnails,
++        s.windows_icon_overlays,
+         s.folder_sizes,
+         s.single_click,
+         s.point_to_select,
+diff --git a/crates/app/src/workspace/settings_panel/files.rs b/crates/app/src/workspace/settings_panel/files.rs
+index aa5ad98c..620fb66d 100644
+--- a/crates/app/src/workspace/settings_panel/files.rs
++++ b/crates/app/src/workspace/settings_panel/files.rs
+@@ -80,6 +80,14 @@ on_off_line!(
+     "network-thumbnails",
+     network_thumbnails
+ );
++on_off_row!(
++    windows_icon_overlays,
++    Icon::Lock,
++    t!("settings.windows_icon_overlays"),
++    Some(t!("settings.windows_icon_overlays_desc")),
++    "windows-icon-overlays",
++    windows_icon_overlays
++);
+ on_off_row!(
+     folder_sizes,
+     Icon::Drive,
+diff --git a/crates/app/src/workspace/settings_panel/registry.rs b/crates/app/src/workspace/settings_panel/registry.rs
+index 1473042b..5e705548 100644
+--- a/crates/app/src/workspace/settings_panel/registry.rs
++++ b/crates/app/src/workspace/settings_panel/registry.rs
+@@ -728,6 +728,15 @@ pub(super) static ROWS: &[Row] = &[
+     .sub()
+     .words(&["settings.network_thumbnails_words"])
+     .holds(on_off!(network_thumbnails)),
++    Row::new(
++        (P::Browsing, G::Shown, 65),
++        "windows-icon-overlays",
++        "settings.windows_icon_overlays",
++        files::windows_icon_overlays,
++    )
++    .when(|_| cfg!(windows))
++    .words(&["settings.windows_icon_overlays_words"])
++    .holds(on_off!(windows_icon_overlays)),
+     Row::new(
+         (P::Browsing, G::Shown, 70),
+         "folder-sizes",
+diff --git a/crates/platform/src/windows/icons.rs b/crates/platform/src/windows/icons.rs
+index 1f853462..c92997f6 100644
+--- a/crates/platform/src/windows/icons.rs
++++ b/crates/platform/src/windows/icons.rs
+@@ -14,9 +14,10 @@ use windows::Win32::Graphics::Gdi::{
+     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, GetDIBits, GetDeviceCaps,
+     GetObjectW, HBITMAP, HGDIOBJ, LOGPIXELSX, ReleaseDC,
+ };
+-use windows::Win32::Storage::FileSystem::GetDriveTypeW;
++use windows::Win32::Storage::FileSystem::{FILE_FLAGS_AND_ATTRIBUTES, GetDriveTypeW};
+ use windows::Win32::UI::Shell::{
+-    IShellItemImageFactory, SHCreateItemFromParsingName, SHDefExtractIconW, SIIGBF,
++    IShellItemImageFactory, SHCreateItemFromParsingName, SHDefExtractIconW, SHFILEINFOW,
++    SHGFI_ADDOVERLAYS, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SMALLICON, SHGetFileInfoW, SIIGBF,
+     SIIGBF_ICONONLY, SIIGBF_INCACHEONLY, SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
+     WTS_E_EXTRACTIONPENDING,
+ };
+@@ -84,6 +85,42 @@ pub fn file_icon(path: &Path, size: u32) -> Option<Thumbnail> {
+     Some(icon)
+ }
+ 
++/// The icon File Explorer gives `path`, including the registered icon overlay handlers.
++///
++/// This is deliberately separate from [`file_icon`]. Overlay handlers are third-party COM
++/// servers (DLP clients commonly use one), so callers opt in before the shell is allowed to
++/// consult them. Background thread only: a handler may touch the file or start slowly.
++pub fn file_icon_with_overlays(path: &Path, size: u32) -> Option<Thumbnail> {
++    let _com = Com::init().ok()?;
++    let w = wide(path.as_os_str());
++    let mut info = SHFILEINFOW::default();
++    let flags = SHGFI_ICON
++        | SHGFI_ADDOVERLAYS
++        | if size <= 24 {
++            SHGFI_SMALLICON
++        } else {
++            SHGFI_LARGEICON
++        };
++    // SAFETY: COM is initialized on this thread; `w` is NUL-terminated and `info` is a valid
++    // output structure. With ADDOVERLAYS the shell asks the registered handlers, exactly as
++    // File Explorer does, and gives the returned HICON to this caller.
++    let ok = unsafe {
++        SHGetFileInfoW(
++            PCWSTR(w.as_ptr()),
++            FILE_FLAGS_AND_ATTRIBUTES(0),
++            Some(&raw mut info),
++            u32::try_from(size_of::<SHFILEINFOW>()).ok()?,
++            flags,
++        )
++    } != 0;
++    if !ok || info.hIcon.is_invalid() {
++        return None;
++    }
++    // SAFETY: SHGetFileInfoW made this icon for the caller; `Owned` destroys it once.
++    let icon = unsafe { Owned::new(info.hIcon) };
++    hicon_thumbnail(*icon)
++}
++
+ /// Whether files with this extension are shortcuts (`.lnk`, `.url`), which File Explorer draws
+ /// with the small arrow in the corner.
+ pub(crate) fn is_link_extension(ext: &std::ffi::OsStr) -> bool {
+@@ -151,9 +188,14 @@ pub fn resource_icon(path: &Path, index: i32, px: u32) -> Option<Thumbnail> {
+     }
+     // SAFETY: SHDefExtractIconW made this icon for the caller; destroyed on drop.
+     let icon = unsafe { Owned::new(large) };
++    hicon_thumbnail(*icon)
++}
++
++/// Turns an owned shell icon into the pixels Arke's image cache stores.
++fn hicon_thumbnail(icon: HICON) -> Option<Thumbnail> {
+     let mut parts = ICONINFO::default();
+-    // SAFETY: icon is a valid icon; parts is a valid out struct.
+-    unsafe { GetIconInfo(*icon, &raw mut parts) }.ok()?;
++    // SAFETY: icon is valid and parts is a valid out structure.
++    unsafe { GetIconInfo(icon, &raw mut parts) }.ok()?;
+     // SAFETY: GetIconInfo made both bitmaps for this caller; deleted on drop, after they are read.
+     let color = unsafe { Owned::new(parts.hbmColor) };
+     // SAFETY: as above.
+diff --git a/docs/features.md b/docs/features.md
+index 5c26b00f..53199ecd 100644
+--- a/docs/features.md
++++ b/docs/features.md
+@@ -94,6 +94,9 @@ used. Feedback in [issues](https://github.com/Koimsurai/Arke/issues) is welcome.
+ - Videos show a frame, PDFs their first page and EPUB books their cover as their thumbnail.
+ - In the icons view a folder shows the pictures it holds on its icon, or frames of its videos (on
+   local drives).
++- On Windows, with the option turned on in Settings (off by default), file icons also show the icon
++  overlays that other programs add, such as encryption and sync marks from security or cloud
++  software. It can be slower, and while it is on it replaces thumbnails.
+ - Quick Look zooms text, documents and PDF pages (Ctrl+wheel), and Space can go to another preview
+   program, such as QuickLook, instead.
+ 
