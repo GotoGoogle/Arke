@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: "Build and publish again even if this upstream + feature combination was built before"
+        description: "Build and publish again even if this release + feature combination was built before"
         type: boolean
         default: false
 
@@ -14,6 +14,7 @@ permissions:
   contents: write
 
 env:
+  UPSTREAM_REPO: Koimsurai/Arke
   UPSTREAM_URL: https://github.com/Koimsurai/Arke.git
   FEATURE_BRANCH: windows-icon-overlays
   TAG_PREFIX: SWIO_AUTO
@@ -29,20 +30,28 @@ jobs:
           ref: ${{ env.FEATURE_BRANCH }}
           fetch-depth: 0
 
-      - name: Rebase the feature onto the latest upstream main
+      - name: Rebase the feature onto the latest official release
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "swio-auto"
           git config user.email "swio-auto@users.noreply.github.com"
           git remote add upstream "$UPSTREAM_URL"
-          git fetch upstream main
-          if ! git rebase upstream/main; then
-            git rebase --abort
-            echo "::error::Rebase onto upstream failed. The feature needs a manual update."
+          UPSTREAM_TAG=$(gh release view --repo "$UPSTREAM_REPO" --json tagName --jq .tagName)
+          if [ -z "$UPSTREAM_TAG" ]; then
+            echo "::error::No official stable release found upstream."
             exit 1
           fi
-          echo "UPSTREAM_SHA=$(git rev-parse --short=7 upstream/main)" >> "$GITHUB_ENV"
+          git fetch upstream "refs/tags/$UPSTREAM_TAG:refs/tags/$UPSTREAM_TAG"
+          if ! git rebase "$UPSTREAM_TAG"; then
+            git rebase --abort
+            echo "::error::Rebase onto $UPSTREAM_TAG failed. The feature needs a manual update."
+            exit 1
+          fi
+          echo "UPSTREAM_TAG=$UPSTREAM_TAG" >> "$GITHUB_ENV"
+          echo "UPSTREAM_SHA=$(git rev-parse --short=7 "$UPSTREAM_TAG^{commit}")" >> "$GITHUB_ENV"
           echo "FEATURE_SHA=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
 
       - name: Work out the release tag and check whether it already exists
@@ -53,7 +62,7 @@ jobs:
           FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
-          BASE="$TAG_PREFIX-$UPSTREAM_SHA-$FEATURE_SHA"
+          BASE="$TAG_PREFIX-$UPSTREAM_TAG-$FEATURE_SHA"
           if [ "$FORCE" = "true" ]; then
             TAG="$BASE-r$GITHUB_RUN_NUMBER"
           else
@@ -62,7 +71,7 @@ jobs:
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
           if [ "$FORCE" != "true" ] && gh release view "$BASE" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "$BASE already exists: this upstream and feature combination was built before. Download it from Releases."
+            echo "$BASE already exists: this official release and feature combination was built before. Download it from Releases."
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
             echo "Building release $TAG"
@@ -93,7 +102,7 @@ jobs:
           cargo build --locked --profile release-fast --bin arke
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
-      - name: Pack arke.exe and publish arke.7z as a new release
+      - name: Pack arke.exe and publish arke-<official version>.7z as a new release
         if: steps.check.outputs.skip == 'false'
         shell: bash
         env:
@@ -105,18 +114,19 @@ jobs:
             echo "::error::Secret WORKFLOW_TOKEN is missing. See the setup steps."
             exit 1
           fi
+          ARCHIVE="arke-$UPSTREAM_TAG.7z"
           cp target/release-fast/arke.exe arke.exe
           sha256sum arke.exe > SHA256SUMS.txt
           SEVENZIP=$(command -v 7z || echo "/c/Program Files/7-Zip/7z.exe")
-          "$SEVENZIP" a -t7z -mx=9 arke.7z arke.exe SHA256SUMS.txt
-          ARCHIVE_SHA=$(sha256sum arke.7z | cut -d' ' -f1)
+          "$SEVENZIP" a -t7z -mx=9 "$ARCHIVE" arke.exe SHA256SUMS.txt
+          ARCHIVE_SHA=$(sha256sum "$ARCHIVE" | cut -d' ' -f1)
           cat > notes.md <<NOTES
-          Automatic build of Koimsurai/Arke with the Windows icon overlay feature on top.
+          Automatic build of the Windows icon overlay feature on top of the official release.
 
-          - Download: arke.7z (extract with 7-Zip). It contains arke.exe and SHA256SUMS.txt.
+          - Official release: $UPSTREAM_TAG (commit $UPSTREAM_SHA), https://github.com/$UPSTREAM_REPO/releases/tag/$UPSTREAM_TAG
+          - Feature commit (rebased onto that release): $FEATURE_SHA
+          - Download: $ARCHIVE (extract with 7-Zip). It contains arke.exe and SHA256SUMS.txt.
           - Archive SHA-256: $ARCHIVE_SHA
-          - Upstream main: $UPSTREAM_SHA
-          - Feature commit (rebased onto upstream): $FEATURE_SHA
           - Built with: cargo build --profile release-fast --bin arke
           - Not signed and not an official release. Check the exe against SHA256SUMS.txt.
           - Source: this repository, commit $FEATURE_SHA. License: AGPL-3.0.
@@ -124,6 +134,6 @@ jobs:
           git tag "$RELEASE_TAG"
           git push "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/$RELEASE_TAG"
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-            --title "SWIO auto build $UPSTREAM_SHA+$FEATURE_SHA ($RELEASE_TAG)" \
+            --title "SWIO build on $UPSTREAM_TAG ($RELEASE_TAG)" \
             --notes-file notes.md --prerelease \
-            arke.7z
+            "$ARCHIVE"
