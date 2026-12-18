@@ -2,7 +2,7 @@ name: SWIO auto build
 
 on:
   schedule:
-    - cron: "01 22 * * *"
+    - cron: "1 22 * * *"
   workflow_dispatch:
     inputs:
       force:
@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  workflows: write
 
 env:
   UPSTREAM_URL: https://github.com/Koimsurai/Arke.git
