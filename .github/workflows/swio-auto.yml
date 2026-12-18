@@ -11,139 +11,233 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: swio-auto
+  cancel-in-progress: false
 
 env:
   UPSTREAM_REPO: Koimsurai/Arke
   UPSTREAM_URL: https://github.com/Koimsurai/Arke.git
   FEATURE_BRANCH: windows-icon-overlays
+  PATCH_FILE: windows-icon-overlays.diff
   TAG_PREFIX: SWIO_AUTO
 
 jobs:
-  build:
-    runs-on: windows-latest
-    timeout-minutes: 240
+  plan:
+    name: Decide whether a new build is needed
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.decide.outputs.skip }}
+      upstream_tag: ${{ steps.decide.outputs.upstream_tag }}
+      upstream_sha: ${{ steps.decide.outputs.upstream_sha }}
+      source_sha: ${{ steps.decide.outputs.source_sha }}
+      source_full_sha: ${{ steps.decide.outputs.source_full_sha }}
+      release_tag: ${{ steps.decide.outputs.release_tag }}
     steps:
       - name: Check out the feature branch
         uses: actions/checkout@v4
         with:
           ref: ${{ env.FEATURE_BRANCH }}
-          fetch-depth: 0
-      - name: Check the WORKFLOW_TOKEN secret before building
-        shell: bash
-        env:
-          PUSH_TOKEN: ${{ secrets.WORKFLOW_TOKEN }}
-        run: |
-          if [ -z "$PUSH_TOKEN" ]; then
-            echo "::error::Secret WORKFLOW_TOKEN is missing or empty. Create it under Settings > Secrets and variables > Actions > Repository secrets."
-            exit 1
-          fi
-          echo "WORKFLOW_TOKEN is set."          
+          fetch-depth: 1
+          persist-credentials: false
 
-      - name: Rebase the feature onto the latest official release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git config user.name "swio-auto"
-          git config user.email "swio-auto@users.noreply.github.com"
-          git remote add upstream "$UPSTREAM_URL"
-          UPSTREAM_TAG=$(gh release view --repo "$UPSTREAM_REPO" --json tagName --jq .tagName)
-          if [ -z "$UPSTREAM_TAG" ]; then
-            echo "::error::No official stable release found upstream."
-            exit 1
-          fi
-          git fetch upstream "refs/tags/$UPSTREAM_TAG:refs/tags/$UPSTREAM_TAG"
-          if ! git rebase "$UPSTREAM_TAG"; then
-            git rebase --abort
-            echo "::error::Rebase onto $UPSTREAM_TAG failed. The feature needs a manual update."
-            exit 1
-          fi
-          echo "UPSTREAM_TAG=$UPSTREAM_TAG" >> "$GITHUB_ENV"
-          echo "UPSTREAM_SHA=$(git rev-parse --short=7 "$UPSTREAM_TAG^{commit}")" >> "$GITHUB_ENV"
-          echo "FEATURE_SHA=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
-
-      - name: Work out the release tag and check whether it already exists
-        id: check
+      - name: Decide
+        id: decide
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
-          BASE="$TAG_PREFIX-$UPSTREAM_TAG-$FEATURE_SHA"
+          if [ ! -f "$PATCH_FILE" ]; then
+            echo "::error::$PATCH_FILE is missing from the $FEATURE_BRANCH branch. Upload it to the root of that branch."
+            exit 1
+          fi
+          UPSTREAM_TAG=$(gh release view --repo "$UPSTREAM_REPO" --json tagName --jq .tagName)
+          if [ -z "$UPSTREAM_TAG" ]; then
+            echo "::error::No official stable release found upstream."
+            exit 1
+          fi
+          UPSTREAM_FULL=$(git ls-remote "$UPSTREAM_URL" "refs/tags/$UPSTREAM_TAG^{}" | cut -f1)
+          if [ -z "$UPSTREAM_FULL" ]; then
+            UPSTREAM_FULL=$(git ls-remote "$UPSTREAM_URL" "refs/tags/$UPSTREAM_TAG" | cut -f1)
+          fi
+          SOURCE_FULL=$(git rev-parse HEAD)
+          SOURCE_SHA=$(git rev-parse --short=7 HEAD)
+          BASE="$TAG_PREFIX-$UPSTREAM_TAG-$SOURCE_SHA"
           if [ "$FORCE" = "true" ]; then
             TAG="$BASE-r$GITHUB_RUN_NUMBER"
           else
             TAG="$BASE"
           fi
-          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          SKIP=false
           if [ "$FORCE" != "true" ] && gh release view "$BASE" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "$BASE already exists: this official release and feature combination was built before. Download it from Releases."
+            SKIP=true
+          fi
+          {
+            echo "skip=$SKIP"
+            echo "upstream_tag=$UPSTREAM_TAG"
+            echo "upstream_sha=$(echo "$UPSTREAM_FULL" | cut -c1-7)"
+            echo "source_sha=$SOURCE_SHA"
+            echo "source_full_sha=$SOURCE_FULL"
+            echo "release_tag=$TAG"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$SKIP" = "true" ]; then
+            echo "$BASE already exists: this official release and feature combination was built before. Nothing to do."
           else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-            echo "Building release $TAG"
+            echo "Building $TAG from official release $UPSTREAM_TAG"
           fi
 
-      - name: Install the Rust toolchain from rust-toolchain.toml
-        if: steps.check.outputs.skip == 'false'
+  build:
+    name: Build arke.exe from the official release plus the patch
+    needs: plan
+    if: needs.plan.outputs.skip == 'false'
+    runs-on: windows-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    env:
+      UPSTREAM_TAG: ${{ needs.plan.outputs.upstream_tag }}
+    steps:
+      - name: Keep line endings exactly as stored in git
+        shell: bash
+        run: git config --global core.autocrlf false
+
+      - name: Check out the official release (shallow, the tag only)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: refs/tags/${{ needs.plan.outputs.upstream_tag }}
+          path: upstream
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check out the feature branch (for the patch)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source_full_sha }}
+          path: fork
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Apply the feature patch to the official release
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd upstream
+          if git apply "../fork/$PATCH_FILE"; then
+            echo "Patch applied directly to $UPSTREAM_TAG."
+          else
+            echo "Direct apply failed; fetching the full history for a three-way merge."
+            git fetch --unshallow --tags origin
+            if ! git apply --3way "../fork/$PATCH_FILE"; then
+              echo "::error::$PATCH_FILE does not apply to $UPSTREAM_TAG. Update the patch on the $FEATURE_BRANCH branch."
+              exit 1
+            fi
+            echo "Patch applied with a three-way merge to $UPSTREAM_TAG."
+          fi
+
+      - name: Install the Rust toolchain from the official release
         shell: pwsh
+        working-directory: upstream
         run: |
           rustc --version
           cargo --version
 
       - name: Cache build artifacts
-        if: steps.check.outputs.skip == 'false'
         uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: upstream
 
-      - name: Lint
-        if: steps.check.outputs.skip == 'false'
+      - name: Lint the crates the patch changes
         shell: pwsh
+        working-directory: upstream
         run: |
-          cargo lint
-          if ($LASTEXITCODE -ne 0) { throw "cargo lint failed" }
+          cargo clippy -p arke-app -p arke-platform --all-targets --locked -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw "clippy failed" }
 
       - name: Build the release exe
-        if: steps.check.outputs.skip == 'false'
         shell: pwsh
+        working-directory: upstream
         run: |
           cargo build --locked --profile release-fast --bin arke
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
-      - name: Pack arke.exe and publish arke-<official version>.7z as a new release
-        if: steps.check.outputs.skip == 'false'
+      - name: Upload arke.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: arke-exe
+          path: upstream/target/release-fast/arke.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Tag the fork and publish the release
+    needs: [plan, build]
+    if: needs.plan.outputs.skip == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPSTREAM_TAG: ${{ needs.plan.outputs.upstream_tag }}
+      UPSTREAM_SHA: ${{ needs.plan.outputs.upstream_sha }}
+      SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+      RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+    steps:
+      - name: Check out the feature branch at the built commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source_full_sha }}
+          fetch-depth: 1
+
+      - name: Download arke.exe
+        uses: actions/download-artifact@v4
+        with:
+          name: arke-exe
+          path: dist
+
+      - name: Pack, tag and publish
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PUSH_TOKEN: ${{ secrets.WORKFLOW_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -z "$PUSH_TOKEN" ]; then
-            echo "::error::Secret WORKFLOW_TOKEN is missing. See the setup steps."
-            exit 1
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists. Nothing to publish."
+            exit 0
           fi
           ARCHIVE="arke-$UPSTREAM_TAG.7z"
-          cp target/release-fast/arke.exe arke.exe
+          if ! command -v 7z >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq p7zip-full
+          fi
+          cd dist
           sha256sum arke.exe > SHA256SUMS.txt
-          SEVENZIP=$(command -v 7z || echo "/c/Program Files/7-Zip/7z.exe")
-          "$SEVENZIP" a -t7z -mx=9 "$ARCHIVE" arke.exe SHA256SUMS.txt
+          7z a -t7z -mx=9 "../$ARCHIVE" arke.exe SHA256SUMS.txt
+          cd ..
           ARCHIVE_SHA=$(sha256sum "$ARCHIVE" | cut -d' ' -f1)
           cat > notes.md <<NOTES
-          Automatic build of the Windows icon overlay feature on top of the official release.
+          Windows icon overlay feature built on the official release.
 
-          - Official release: $UPSTREAM_TAG (commit $UPSTREAM_SHA), https://github.com/$UPSTREAM_REPO/releases/tag/$UPSTREAM_TAG
-          - Feature commit (rebased onto that release): $FEATURE_SHA
+          - Official release: $UPSTREAM_TAG (commit $UPSTREAM_SHA), https://github.com/$GITHUB_REPOSITORY/releases/tag/$UPSTREAM_TAG
+          - Feature: $PATCH_FILE in this repository at commit $SOURCE_SHA, applied with git apply
           - Download: $ARCHIVE (extract with 7-Zip). It contains arke.exe and SHA256SUMS.txt.
           - Archive SHA-256: $ARCHIVE_SHA
-          - Built with: cargo build --profile release-fast --bin arke
+          - Built with: cargo build --locked --profile release-fast --bin arke
           - Not signed and not an official release. Check the exe against SHA256SUMS.txt.
-          - Source: this repository, commit $FEATURE_SHA. License: AGPL-3.0.
+          - Source: upstream tag $UPSTREAM_TAG plus $PATCH_FILE. License: AGPL-3.0.
           NOTES
-          git tag "$RELEASE_TAG"
-          git push "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/$RELEASE_TAG"
+          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Tag $RELEASE_TAG already exists; reusing it."
+          else
+            git tag "$RELEASE_TAG"
+            git push origin "refs/tags/$RELEASE_TAG"
+          fi
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
             --title "SWIO build on $UPSTREAM_TAG ($RELEASE_TAG)" \
-            --notes-file notes.md --prerelease \
-            "$ARCHIVE"
+            --notes-file notes.md --prerelease "$ARCHIVE"
