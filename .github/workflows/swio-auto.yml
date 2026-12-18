@@ -29,6 +29,16 @@ jobs:
         with:
           ref: ${{ env.FEATURE_BRANCH }}
           fetch-depth: 0
+      - name: Check the WORKFLOW_TOKEN secret before building
+        shell: bash
+        env:
+          PUSH_TOKEN: ${{ secrets.WORKFLOW_TOKEN }}
+        run: |
+          if [ -z "$PUSH_TOKEN" ]; then
+            echo "::error::Secret WORKFLOW_TOKEN is missing or empty. Create it under Settings > Secrets and variables > Actions > Repository secrets."
+            exit 1
+          fi
+          echo "WORKFLOW_TOKEN is set."          
 
       - name: Rebase the feature onto the latest official release
         shell: bash
