@@ -12,7 +12,6 @@ on:
 
 permissions:
   contents: write
-  workflows: write
 
 env:
   UPSTREAM_URL: https://github.com/Koimsurai/Arke.git
@@ -99,8 +98,13 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          PUSH_TOKEN: ${{ secrets.WORKFLOW_TOKEN }}
         run: |
           set -euo pipefail
+          if [ -z "$PUSH_TOKEN" ]; then
+            echo "::error::Secret WORKFLOW_TOKEN is missing. See the setup steps."
+            exit 1
+          fi
           cp target/release-fast/arke.exe arke.exe
           sha256sum arke.exe > SHA256SUMS.txt
           SEVENZIP=$(command -v 7z || echo "/c/Program Files/7-Zip/7z.exe")
@@ -118,7 +122,7 @@ jobs:
           - Source: this repository, commit $FEATURE_SHA. License: AGPL-3.0.
           NOTES
           git tag "$RELEASE_TAG"
-          git push origin "refs/tags/$RELEASE_TAG"
+          git push "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/$RELEASE_TAG"
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
             --title "SWIO auto build $UPSTREAM_SHA+$FEATURE_SHA ($RELEASE_TAG)" \
             --notes-file notes.md --prerelease \
