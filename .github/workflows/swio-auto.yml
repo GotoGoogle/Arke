@@ -218,6 +218,8 @@ jobs:
           fi
           cd dist
           sha256sum arke.exe > SHA256SUMS.txt
+          EXE_BYTES=$(stat -c %s arke.exe)
+          EXE_MB=$(awk -v b="$EXE_BYTES" 'BEGIN { printf "%.1f", b / 1048576 }')
           7z a -t7z -mx=9 "../$ARCHIVE" arke.exe SHA256SUMS.txt
           cd ..
           ARCHIVE_SHA=$(sha256sum "$ARCHIVE" | cut -d' ' -f1)
@@ -226,9 +228,10 @@ jobs:
 
           - Official release: $UPSTREAM_TAG (commit $UPSTREAM_SHA), https://github.com/$GITHUB_REPOSITORY/releases/tag/$UPSTREAM_TAG
           - Feature: $PATCH_FILE in this repository at commit $SOURCE_SHA, applied with git apply
+          - arke.exe: ${EXE_MB} MB (${EXE_BYTES} bytes)
           - Download: $ARCHIVE (extract with 7-Zip). It contains arke.exe and SHA256SUMS.txt.
           - Archive SHA-256: $ARCHIVE_SHA
-          - Built with: cargo build --locked --profile release --bin arke
+          - Built with: cargo build --locked --profile release-fast --bin arke
           - Not signed and not an official release. Check the exe against SHA256SUMS.txt.
           - Source: upstream tag $UPSTREAM_TAG plus $PATCH_FILE. License: AGPL-3.0.
           NOTES
@@ -239,5 +242,5 @@ jobs:
             git push origin "refs/tags/$RELEASE_TAG"
           fi
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-            --title "SWIO build on $UPSTREAM_TAG ($RELEASE_TAG)" \
+            --title "SWIO build on $UPSTREAM_TAG ($RELEASE_TAG) - arke.exe ${EXE_MB} MB" \
             --notes-file notes.md --prerelease "$ARCHIVE"
