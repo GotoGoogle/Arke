@@ -1,0 +1,281 @@
+name: SWIO auto build 2
+
+on:
+  schedule:
+    - cron: "1 22 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Build and publish again even if this release + feature combination was built before"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swio-auto
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: Koimsurai/Arke
+  UPSTREAM_URL: https://github.com/Koimsurai/Arke.git
+  FEATURE_BRANCH: windows-icon-overlays
+  OVERLAY_DIR: overlay
+  TAG_PREFIX: SWIO_AUTO
+
+jobs:
+  plan:
+    name: Decide whether a new build is needed
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.decide.outputs.skip }}
+      upstream_tag: ${{ steps.decide.outputs.upstream_tag }}
+      upstream_sha: ${{ steps.decide.outputs.upstream_sha }}
+      source_sha: ${{ steps.decide.outputs.source_sha }}
+      source_full_sha: ${{ steps.decide.outputs.source_full_sha }}
+      release_tag: ${{ steps.decide.outputs.release_tag }}
+    steps:
+      - name: Check out the feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.FEATURE_BRANCH }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Decide
+        id: decide
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if [ ! -f "$OVERLAY_DIR/hooks.diff" ] || [ ! -f "$OVERLAY_DIR/helper/Cargo.lock" ]; then
+            echo "::error::$OVERLAY_DIR/ is incomplete on the $FEATURE_BRANCH branch. It needs hooks.diff and helper/Cargo.lock."
+            exit 1
+          fi
+          UPSTREAM_TAG=$(gh release view --repo "$UPSTREAM_REPO" --json tagName --jq .tagName)
+          if [ -z "$UPSTREAM_TAG" ]; then
+            echo "::error::No official stable release found upstream."
+            exit 1
+          fi
+          UPSTREAM_FULL=$(git ls-remote "$UPSTREAM_URL" "refs/tags/$UPSTREAM_TAG^{}" | cut -f1)
+          if [ -z "$UPSTREAM_FULL" ]; then
+            UPSTREAM_FULL=$(git ls-remote "$UPSTREAM_URL" "refs/tags/$UPSTREAM_TAG" | cut -f1)
+          fi
+          SOURCE_FULL=$(git rev-parse HEAD)
+          SOURCE_SHA=$(git rev-parse --short=7 HEAD)
+          BASE="$TAG_PREFIX-$UPSTREAM_TAG-$SOURCE_SHA"
+          if [ "$FORCE" = "true" ]; then
+            TAG="$BASE-r$GITHUB_RUN_NUMBER"
+          else
+            TAG="$BASE"
+          fi
+          SKIP=false
+          if [ "$FORCE" != "true" ] && gh release view "$BASE" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            SKIP=true
+          fi
+          {
+            echo "skip=$SKIP"
+            echo "upstream_tag=$UPSTREAM_TAG"
+            echo "upstream_sha=$(echo "$UPSTREAM_FULL" | cut -c1-7)"
+            echo "source_sha=$SOURCE_SHA"
+            echo "source_full_sha=$SOURCE_FULL"
+            echo "release_tag=$TAG"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$SKIP" = "true" ]; then
+            echo "$BASE already exists: this official release and feature combination was built before. Nothing to do."
+          else
+            echo "Building $TAG from official release $UPSTREAM_TAG"
+          fi
+
+  build:
+    name: Build arke.exe and arke-overlay.exe from the official release plus the overlay
+    needs: plan
+    if: needs.plan.outputs.skip == 'false'
+    runs-on: windows-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    env:
+      UPSTREAM_TAG: ${{ needs.plan.outputs.upstream_tag }}
+    steps:
+      - name: Keep line endings exactly as stored in git
+        shell: bash
+        run: git config --global core.autocrlf false
+
+      - name: Check out the official release (shallow, the tag only)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: refs/tags/${{ needs.plan.outputs.upstream_tag }}
+          path: upstream
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check out the feature branch (the overlay files)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source_full_sha }}
+          path: fork
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Add the overlay's new files and apply its hooks to the official release
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp -r "fork/$OVERLAY_DIR/arke/." upstream/
+          cd upstream
+          if git apply "../fork/$OVERLAY_DIR/hooks.diff"; then
+            echo "Hooks applied directly to $UPSTREAM_TAG."
+          else
+            echo "Direct apply failed; fetching the full history for a three-way merge."
+            git fetch --unshallow --tags origin
+            if ! git apply --3way "../fork/$OVERLAY_DIR/hooks.diff"; then
+              echo "::error::The overlay hooks do not apply to $UPSTREAM_TAG. Update $OVERLAY_DIR/hooks.diff on the $FEATURE_BRANCH branch."
+              exit 1
+            fi
+          fi
+
+      - name: Install the Rust toolchain from the official release
+        shell: pwsh
+        working-directory: upstream
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Cache build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: upstream
+
+      - name: Lint the crate the overlay changes
+        shell: pwsh
+        working-directory: upstream
+        run: |
+          cargo clippy -p arke-app --all-targets --locked -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw "clippy failed" }
+
+      - name: Build arke.exe with the author's release profile (LTO, one codegen unit)
+        shell: pwsh
+        working-directory: upstream
+        run: |
+          cargo build --locked --profile release --bin arke
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          $size = (Get-Item target\release\arke.exe).Length
+          "arke.exe: {0:N1} MB" -f ($size / 1MB) | Out-File -Append $env:GITHUB_STEP_SUMMARY
+
+      - name: Install cargo-bloat (size report only)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-bloat
+
+      - name: Report the largest crates in arke.exe (does not block)
+        continue-on-error: true
+        shell: pwsh
+        working-directory: upstream
+        run: |
+          '```text' | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          cargo bloat --locked --release --bin arke --crates -n 30 | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          '```' | Out-File -Append $env:GITHUB_STEP_SUMMARY
+
+      - name: Lint, test and build arke-overlay.exe
+        shell: pwsh
+        working-directory: fork/overlay/helper
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw "helper clippy failed" }
+          cargo test --locked
+          if ($LASTEXITCODE -ne 0) { throw "helper tests failed" }
+          cargo build --locked --release
+          if ($LASTEXITCODE -ne 0) { throw "helper build failed" }
+
+      - name: Collect the two exes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir dist
+          cp upstream/target/release/arke.exe dist/
+          cp fork/overlay/helper/target/release/arke-overlay.exe dist/
+
+      - name: Upload the exes
+        uses: actions/upload-artifact@v4
+        with:
+          name: arke-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Tag the fork and publish the release
+    needs: [plan, build]
+    if: needs.plan.outputs.skip == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPSTREAM_TAG: ${{ needs.plan.outputs.upstream_tag }}
+      UPSTREAM_SHA: ${{ needs.plan.outputs.upstream_sha }}
+      SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+      RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+    steps:
+      - name: Check out the feature branch at the built commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source_full_sha }}
+          fetch-depth: 1
+
+      - name: Download the exes
+        uses: actions/download-artifact@v4
+        with:
+          name: arke-dist
+          path: dist
+
+      - name: Pack, tag and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists. Nothing to publish."
+            exit 0
+          fi
+          ARCHIVE="arke-$UPSTREAM_TAG.7z"
+          if ! command -v 7z >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq p7zip-full
+          fi
+          cd dist
+          sha256sum arke.exe arke-overlay.exe > SHA256SUMS.txt
+          7z a -t7z -mx=9 "../$ARCHIVE" arke.exe arke-overlay.exe SHA256SUMS.txt
+          cd ..
+          ARCHIVE_SHA=$(sha256sum "$ARCHIVE" | cut -d' ' -f1)
+          EXE_MB=$(( $(stat -c %s dist/arke.exe) / 1048576 ))
+          cat > notes.md <<NOTES
+          Windows icon overlay feature built on the official release.
+
+          - Official release: $UPSTREAM_TAG (commit $UPSTREAM_SHA), https://github.com/$GITHUB_REPOSITORY/releases/tag/$UPSTREAM_TAG
+          - Overlay: the $OVERLAY_DIR/ folder in this repository at commit $SOURCE_SHA: new files plus hooks.diff, applied to the official release.
+          - Download: $ARCHIVE (extract with 7-Zip). It contains arke.exe, arke-overlay.exe and SHA256SUMS.txt.
+          - Keep arke.exe and arke-overlay.exe in the same folder: Arke starts the helper from there.
+          - Archive SHA-256: $ARCHIVE_SHA
+          - Built with: cargo build --locked --profile release --bin arke (the author's release profile: LTO, one codegen unit)
+          - arke.exe: ${EXE_MB} MB
+          - Not signed and not an official release. Check the exes against SHA256SUMS.txt.
+          - Source: upstream tag $UPSTREAM_TAG plus $OVERLAY_DIR/. License: AGPL-3.0.
+          NOTES
+          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Tag $RELEASE_TAG already exists; reusing it."
+          else
+            git tag "$RELEASE_TAG"
+            git push origin "refs/tags/$RELEASE_TAG"
+          fi
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --title "SWIO build on $UPSTREAM_TAG ($RELEASE_TAG)" \
+            --notes-file notes.md --prerelease "$ARCHIVE"
