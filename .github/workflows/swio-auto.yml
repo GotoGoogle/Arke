@@ -165,14 +165,14 @@ jobs:
         shell: pwsh
         working-directory: upstream
         run: |
-          cargo build --locked --profile release-fast --bin arke
+          cargo build --locked --profile release --bin arke
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
       - name: Upload arke.exe
         uses: actions/upload-artifact@v4
         with:
           name: arke-exe
-          path: upstream/target/release-fast/arke.exe
+          path: upstream/target/release/arke.exe
           if-no-files-found: error
           retention-days: 1
 
@@ -228,7 +228,7 @@ jobs:
           - Feature: $PATCH_FILE in this repository at commit $SOURCE_SHA, applied with git apply
           - Download: $ARCHIVE (extract with 7-Zip). It contains arke.exe and SHA256SUMS.txt.
           - Archive SHA-256: $ARCHIVE_SHA
-          - Built with: cargo build --locked --profile release-fast --bin arke
+          - Built with: cargo build --locked --profile release --bin arke
           - Not signed and not an official release. Check the exe against SHA256SUMS.txt.
           - Source: upstream tag $UPSTREAM_TAG plus $PATCH_FILE. License: AGPL-3.0.
           NOTES
