@@ -16,10 +16,10 @@ index 00000000..b231ad2c
 +<!-- zh-CN -->
 +设置中可以开启 Windows 图标覆盖层，在文件图标上显示其他程序加上的加密和同步标记；默认关闭，开启后会取代缩略图
 diff --git a/crates/app/locales/settings.yml b/crates/app/locales/settings.yml
-index a6accaf2..3aedc4e4 100644
+index baba9cc0..64edc98f 100644
 --- a/crates/app/locales/settings.yml
 +++ b/crates/app/locales/settings.yml
-@@ -3093,6 +3093,42 @@ settings.network_thumbnails_words:
+@@ -3109,6 +3109,42 @@ settings.network_thumbnails_words:
    it: rete, nas, condivisione, smb, unc, unità di rete, unità mappata, server, foto, immagini, anteprime, nessuna miniatura
    pl: sieć, nas, udział, smb, unc, zmapowany dysk, dysk sieciowy, serwer, zdjęcia, obrazy, podglądy, bez miniatur
    uk: мережа, nas, спільна папка, smb, unc, мережевий диск, сервер, фото, зображення, перегляд, немає ескізів
@@ -63,10 +63,10 @@ index a6accaf2..3aedc4e4 100644
    en: "Default view"
    zh-TW: "預設檢視"
 diff --git a/crates/app/src/explorer.rs b/crates/app/src/explorer.rs
-index d056f54d..173b373d 100644
+index d439de6e..de6cbb2c 100644
 --- a/crates/app/src/explorer.rs
 +++ b/crates/app/src/explorer.rs
-@@ -1298,6 +1298,8 @@ pub(crate) struct DisplayPrefs {
+@@ -1308,6 +1308,8 @@ pub(crate) struct DisplayPrefs {
      pub(crate) show_thumbnails: bool,
      /// Read images and exe icons on network locations too (settings, off by default).
      pub(crate) network_thumbnails: bool,
@@ -75,7 +75,7 @@ index d056f54d..173b373d 100644
      /// Names given to mapped drives and network places (settings), shown for their roots.
      pub(crate) place_names: crate::place_names::Names,
      /// Language currently used for input placeholders.
-@@ -1325,6 +1327,7 @@ impl DisplayPrefs {
+@@ -1335,6 +1337,7 @@ impl DisplayPrefs {
              group: settings.default_grouping(),
              show_thumbnails: settings.show_thumbnails,
              network_thumbnails: settings.network_thumbnails,
@@ -83,7 +83,7 @@ index d056f54d..173b373d 100644
              place_names: settings.place_names.clone(),
              language: crate::settings::Language::System,
              show_hidden: settings.show_hidden,
-@@ -1713,6 +1716,7 @@ impl Explorer {
+@@ -1732,6 +1735,7 @@ impl Explorer {
          }
          self.display.show_thumbnails = settings.show_thumbnails;
          self.display.network_thumbnails = settings.network_thumbnails;
@@ -92,7 +92,7 @@ index d056f54d..173b373d 100644
          self.tree_setting(settings.details_tree);
          if settings.language != self.display.language {
 diff --git a/crates/app/src/explorer/view/list.rs b/crates/app/src/explorer/view/list.rs
-index 1731c98f..db1102fd 100644
+index fd7e8676..8a4cfa76 100644
 --- a/crates/app/src/explorer/view/list.rs
 +++ b/crates/app/src/explorer/view/list.rs
 @@ -661,14 +661,20 @@ impl Explorer {
@@ -200,10 +200,10 @@ index 8529cab5..b1a304b1 100644
                  }
                  MediaKind::Video => videos.push(key.clone()),
 diff --git a/crates/app/src/platform/windows.rs b/crates/app/src/platform/windows.rs
-index a7cd7420..f3b48d00 100644
+index 3d45fc03..d964ac34 100644
 --- a/crates/app/src/platform/windows.rs
 +++ b/crates/app/src/platform/windows.rs
-@@ -1768,6 +1768,23 @@ impl Shell for WinShell {
+@@ -1788,6 +1788,23 @@ impl Shell for WinShell {
          crate::platform::windows::icons::file_icon(path, size)
      }
  
@@ -227,11 +227,85 @@ index a7cd7420..f3b48d00 100644
      fn type_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
          debug_assert!(!arke_core::fs::is_ui_thread());
          crate::platform::windows::dragimage::registered_type_icon(ext, px)
+@@ -3754,12 +3771,24 @@ const TERMINAL_APPS: [&str; 2] = [
+     "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe!App",
+ ];
+ 
+-/// Windows Terminal's argument to start in `dir` (`-d "dir"`). A trailing backslash (`C:\`) is
+-/// doubled: alone it would escape the closing quote.
++/// Windows Terminal's argument to start in `dir`. A drive root (`C:` or `C:\`) is passed as
++/// `-d C:\`, unquoted; a folder without a space is unquoted and loses its trailing backslash; one
++/// with a space is quoted (`-d "C:\My Docs"`). A trailing backslash is never quoted: `-d "C:\"` can
++/// leave the closing quote part of the path, and the command after it is then taken for a file to
++/// open, which shows the "Open with" dialog.
+ fn terminal_folder(dir: &Path) -> String {
+     let dir = dir.to_string_lossy().replace(';', "\\;");
+-    let end = if dir.ends_with('\\') { "\\" } else { "" };
+-    format!("-d \"{dir}{end}\"")
++    let root = (dir.len() == 2 && dir.ends_with(':')) || (dir.len() == 3 && dir.ends_with(":\\"));
++    let dir = if root {
++        format!("{}\\", &dir[..2])
++    } else {
++        dir.trim_end_matches('\\').to_string()
++    };
++    if dir.contains(' ') {
++        format!("-d \"{dir}\"")
++    } else {
++        format!("-d {dir}")
++    }
+ }
+ 
+ /// Splits a command line into program and arguments. The program may be quoted to contain
+@@ -4597,3 +4626,44 @@ mod vmware_staging_tests {
+         assert_eq!(bytes_under(&dir.path().join("not-yet")), 0);
+     }
+ }
++
++#[cfg(test)]
++mod terminal_folder_tests {
++    use super::*;
++
++    #[test]
++    fn a_drive_root_is_passed_unquoted_with_its_backslash() {
++        assert_eq!(terminal_folder(Path::new("C:\\")), "-d C:\\");
++        assert_eq!(terminal_folder(Path::new("C:")), "-d C:\\");
++    }
++
++    #[test]
++    fn a_folder_without_a_space_is_unquoted_and_loses_its_trailing_backslash() {
++        assert_eq!(terminal_folder(Path::new("D:\\work\\")), "-d D:\\work");
++    }
++
++    #[test]
++    fn a_folder_with_a_space_is_quoted_and_never_ends_in_a_backslash() {
++        assert_eq!(
++            terminal_folder(Path::new("C:\\My Docs")),
++            "-d \"C:\\My Docs\""
++        );
++        assert_eq!(
++            terminal_folder(Path::new("C:\\My Docs\\")),
++            "-d \"C:\\My Docs\""
++        );
++    }
++
++    #[test]
++    fn a_semicolon_is_escaped_for_the_terminal() {
++        assert_eq!(terminal_folder(Path::new("D:\\a;b")), "-d D:\\a\\;b");
++    }
++
++    #[test]
++    fn a_network_share_root_is_unquoted() {
++        assert_eq!(
++            terminal_folder(Path::new("\\\\server\\share\\")),
++            "-d \\\\server\\share"
++        );
++    }
++}
 diff --git a/crates/app/src/remote_shell.rs b/crates/app/src/remote_shell.rs
-index a038a8ac..04321fbd 100644
+index 57a5c11f..b92222ca 100644
 --- a/crates/app/src/remote_shell.rs
 +++ b/crates/app/src/remote_shell.rs
-@@ -2063,6 +2063,16 @@ impl Shell for RemoteShell {
+@@ -2062,6 +2062,16 @@ impl Shell for RemoteShell {
          }
          self.inner.file_icon(path, size)
      }
@@ -249,10 +323,10 @@ index a038a8ac..04321fbd 100644
          self.inner.type_icon(ext, px)
      }
 diff --git a/crates/app/src/settings.rs b/crates/app/src/settings.rs
-index 87c95062..d2dc2f57 100644
+index 8e552bcd..c6d6e07a 100644
 --- a/crates/app/src/settings.rs
 +++ b/crates/app/src/settings.rs
-@@ -1136,6 +1136,9 @@ pub(crate) struct Settings {
+@@ -1139,6 +1139,9 @@ pub(crate) struct Settings {
      /// default since settings version 4 ([`Settings::migrate_to_4`] switched it on once for older
      /// files); off before.
      pub(crate) network_thumbnails: bool,
@@ -262,7 +336,7 @@ index 87c95062..d2dc2f57 100644
      /// Default sort for new tabs; changes also apply to tabs that have not picked their own sort.
      pub(crate) sort_by: SortBy,
      pub(crate) sort_descending: bool,
-@@ -1440,6 +1443,7 @@ impl Default for Settings {
+@@ -1448,6 +1451,7 @@ impl Default for Settings {
              show_extensions: true,
              show_thumbnails: true,
              network_thumbnails: true,
@@ -271,10 +345,10 @@ index 87c95062..d2dc2f57 100644
              sort_descending: false,
              folders: FolderOrder::default(),
 diff --git a/crates/app/src/settings/read.rs b/crates/app/src/settings/read.rs
-index 32fc85ee..1a816ab2 100644
+index 10b21872..65e69e45 100644
 --- a/crates/app/src/settings/read.rs
 +++ b/crates/app/src/settings/read.rs
-@@ -104,7 +104,7 @@ settings! {
+@@ -105,7 +105,7 @@ settings! {
          insecure_http dav_redirects place_names favorite_names favorite_files hidden_places sidebar_collapsed
          sidebar_peek sidebar_follow
          layout_tip_seen font background_image background_opacity ui_scale sidebar_width
@@ -284,10 +358,10 @@ index 32fc85ee..1a816ab2 100644
          win_e_opens_arke single_window swipe_nav fast_recycle fast_copy confirm_recycle
          warn_extension_change queue_same_drive verify_copies external_copy double_click_up
 diff --git a/crates/app/src/shell.rs b/crates/app/src/shell.rs
-index f83bb00f..31632789 100644
+index 431db5e2..424d3e8b 100644
 --- a/crates/app/src/shell.rs
 +++ b/crates/app/src/shell.rs
-@@ -1531,6 +1531,18 @@ pub(crate) trait Shell: Send + Sync + 'static {
+@@ -1535,6 +1535,18 @@ pub(crate) trait Shell: Send + Sync + 'static {
      /// System icon (only requested for `.exe`, `.lnk`, `.ico`). Background thread (COM, may read the file).
      fn file_icon(&self, path: &Path, size: u32) -> Option<arke_core::thumbs::Thumbnail>;
  
@@ -367,7 +441,7 @@ index e649e45a..79d065c9 100644
      folder_sizes,
      Icon::Drive,
 diff --git a/crates/app/src/workspace/settings_panel/registry.rs b/crates/app/src/workspace/settings_panel/registry.rs
-index 32fb8693..0922cf06 100644
+index ac07ae5b..c1220f8b 100644
 --- a/crates/app/src/workspace/settings_panel/registry.rs
 +++ b/crates/app/src/workspace/settings_panel/registry.rs
 @@ -742,6 +742,15 @@ pub(super) static ROWS: &[Row] = &[
@@ -464,10 +538,10 @@ index 1f853462..c92997f6 100644
      let color = unsafe { Owned::new(parts.hbmColor) };
      // SAFETY: as above.
 diff --git a/docs/features.md b/docs/features.md
-index 66e9dea9..62dc6800 100644
+index a27744ef..b3bfb432 100644
 --- a/docs/features.md
 +++ b/docs/features.md
-@@ -124,6 +124,9 @@ used. Feedback in [issues](https://github.com/Koimsurai/Arke/issues) is welcome.
+@@ -127,6 +127,9 @@ used. Feedback in [issues](https://github.com/Koimsurai/Arke/issues) is welcome.
    server, a removable drive or online-only keeps the shortcut's icon.
  - In the icons view a folder shows the pictures it holds on its icon, or frames of its videos (on
    local drives).
